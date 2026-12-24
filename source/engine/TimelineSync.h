@@ -22,9 +22,9 @@ namespace aether
     Returns null if it isn't ready yet. */
 using AudioResolver = std::function<std::shared_ptr<const AudioData> (const juce::String& relativePath)>;
 
-/** Gives the stretched audio for a clip that needs stretching (see StretchCache), or null if
-    there's none yet (it then plays unstretched for a moment). */
-using StretchResolver = std::function<std::shared_ptr<const AudioData> (const StretchJob& job)>;
+/** Gives the stretched audio for clips that need stretching (see StretchCache): the result, or
+    meanwhile an earlier one, or nothing yet (they then play unstretched for a moment). */
+using StretchResolver = std::function<StretchedAudio (const StretchJob& job)>;
 
 /** Playing one part over and over while editing it (the drum editor's Space): the range loops
     instead of the project's loop, and (with `onlyThisTrack`) only that track is heard, as if it

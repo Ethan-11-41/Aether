@@ -54,7 +54,18 @@ struct Options
 juce::AudioBuffer<float> render (const Source& source, const std::vector<MapPoint>& map, juce::int64 outputLength,
                                  const Options& options);
 
-/** Where the map puts output sample `output` (in input samples). */
+/** Lets hits (drums, plucked and struck notes) keep their punch: the map is bent so that the
+    first moment of each (up to 50 ms) plays at its natural speed, and what's left of the gap
+    before the next one makes up for it. Every hit and every point of the map stays exactly where
+    it was. `hits`: where they start in the input, in order.
+
+    Each bend is exactly at the hit, not a little before it: the stretcher takes the speed around
+    the middle of each of its blocks for the whole block, so bending early would move the hit. */
+std::vector<MapPoint> keepHits (const std::vector<MapPoint>& map, const std::vector<double>& hits, double sampleRate);
+
+/** The input that plays at output sample `output`, and the other way: where an input plays.
+    (Carried on past either end of the map.) */
 double inputAt (const std::vector<MapPoint>& map, double output) noexcept;
+double outputAt (const std::vector<MapPoint>& map, double input) noexcept;
 
 } // namespace aether::dsp::timestretch

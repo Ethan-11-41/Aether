@@ -49,18 +49,97 @@ double inputAt (const std::vector<MapPoint>& map, double output) noexcept
     if (map.size() == 1)
         return map[0].input + (output - map[0].output);
 
-    // The segment it's in (or the last one, carried on).
-    size_t k = 0;
-    while (k + 2 < map.size() && output >= map[k + 1].output)
-        ++k;
-
-    if (output < map[0].output)
-        k = 0;
-
-    const auto& a = map[k];
-    const auto& b = map[k + 1];
+    // The segment it's in (or the first or last one, carried on).
+    const auto next = std::upper_bound (map.begin() + 1, map.end() - 1, output, [] (double at, const MapPoint& p) { return at < p.output; });
+    const auto& a = *(next - 1);
+    const auto& b = *next;
     const auto span = b.output - a.output;
     return span > 0.0 ? a.input + (output - a.output) * (b.input - a.input) / span : b.input;
+}
+
+double outputAt (const std::vector<MapPoint>& map, double input) noexcept
+{
+    if (map.empty())
+        return input;
+
+    if (map.size() == 1)
+        return map[0].output + (input - map[0].input);
+
+    const auto next = std::upper_bound (map.begin() + 1, map.end() - 1, input, [] (double at, const MapPoint& p) { return at < p.input; });
+    const auto& a = *(next - 1);
+    const auto& b = *next;
+    const auto span = b.input - a.input;
+    return span > 0.0 ? a.output + (input - a.input) * (b.output - a.output) / span : b.output;
+}
+
+std::vector<MapPoint> keepHits (const std::vector<MapPoint>& map, const std::vector<double>& hits, double sampleRate)
+{
+    if (map.size() < 2 || hits.empty())
+        return map;
+
+    // The map's own points and the hits, in order. A hit right next to one of the map's points
+    // (a warp marker on it) is that point.
+    struct Anchor
+    {
+        MapPoint at;
+        bool isHit = false, isBend = false;
+    };
+
+    std::vector<Anchor> anchors;
+    for (const auto& p : map)
+        anchors.push_back ({ p, false, true });
+
+    const auto sameMoment = 0.015 * sampleRate;
+    size_t next = 0;   // the first of the map's points after the hit
+
+    for (const auto hit : hits)
+    {
+        if (hit < map.front().input || hit >= map.back().input)
+            continue;
+
+        while (next < map.size() && map[next].input <= hit)
+            ++next;
+
+        const auto isNear = [&] (size_t point) { return point < map.size() && std::abs (map[point].input - hit) < sameMoment; };
+
+        if (next > 0 && isNear (next - 1))
+            anchors[next - 1].isHit = true;
+        else if (isNear (next))
+            anchors[next].isHit = true;
+        else
+            anchors.push_back ({ { outputAt (map, hit), hit }, true, false });
+    }
+
+    std::stable_sort (anchors.begin(), anchors.end(), [] (const Anchor& a, const Anchor& b) { return a.at.output < b.at.output; });
+
+    std::vector<MapPoint> result;
+
+    for (size_t i = 0; i < anchors.size(); ++i)
+    {
+        const auto& anchor = anchors[i];
+        auto keep = 0.0;
+
+        if (anchor.isHit && i + 1 < anchors.size())
+        {
+            const auto input = anchors[i + 1].at.input - anchor.at.input;
+            const auto output = anchors[i + 1].at.output - anchor.at.output;
+
+            // Enough is left to stretch, and not so much more that it's heard (over twice as long).
+            if (std::abs (output - input) > 1.0)
+                keep = std::min ({ 0.05 * sampleRate, 0.6 * input, 0.6 * output });
+            if (output > input && output < 2.0 * input)
+                keep = std::min (keep, 2.0 * input - output);
+        }
+
+        const auto bends = keep > 0.005 * sampleRate;
+
+        if (anchor.isBend || bends)
+            result.push_back (anchor.at);
+        if (bends)
+            result.push_back ({ anchor.at.output + keep, anchor.at.input + keep });
+    }
+
+    return result;
 }
 
 juce::AudioBuffer<float> render (const Source& source, const std::vector<MapPoint>& map, juce::int64 outputLength,
@@ -98,11 +177,11 @@ juce::AudioBuffer<float> render (const Source& source, const std::vector<MapPoin
     // where the map says (plus its latency).
     juce::AudioBuffer<float> output (channels, (int) outputLength);
     output.clear();
-    constexpr int block = 256;
+    constexpr int block = 64;
 
     for (juce::int64 done = 0; done < outputLength; done += block)
     {
-        if (options.shouldStop && (done / block) % 64 == 0 && options.shouldStop())
+        if (options.shouldStop && (done / block) % 256 == 0 && options.shouldStop())
             return {};
 
         const auto n = (int) std::min<juce::int64> (block, outputLength - done);

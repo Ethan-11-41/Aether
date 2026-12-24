@@ -120,75 +120,194 @@ namespace
         }
     }
 
+    /** One clip of a track, while how to play it is worked out. */
+    struct ClipPiece
+    {
+        Clip clip;
+        std::shared_ptr<const AudioData> audio;
+        std::int64_t start = 0;            // on the timeline, in engine samples
+        std::optional<StretchJob> job;     // if it must be stretched
+        std::int64_t length = 0;           // how long it plays (if stretched)
+    };
+
+    /** A clip that plays its recording as it is. */
+    ClipPlayback playbackOf (const ClipPiece& piece, double sampleRate)
+    {
+        // Everything in samples at the engine's rate.
+        const auto& clip = piece.clip;
+        const auto ratio = sampleRate / clip.getSourceRate();
+        auto toEngine = [ratio] (juce::int64 sourceSamples) { return (std::int64_t) std::llround ((double) sourceSamples * ratio); };
+
+        ClipPlayback c;
+        c.audio = piece.audio.get();
+        c.start = piece.start;
+        c.duration = std::max<std::int64_t> (1, toEngine (clip.getDuration()));
+        c.offset = std::clamp<std::int64_t> (toEngine (clip.getOffset()), 0, piece.audio->samples.getNumSamples() - 1);
+        c.contentLength = std::max<std::int64_t> (1, toEngine (clip.getContentLength()));
+        c.phase = toEngine (clip.getPhase()) % c.contentLength;
+        c.loop = clip.isLooping();
+        c.gain = std::pow (10.0f, (float) clip.getGainDb() / 20.0f);
+        c.fadeIn = toEngine (clip.getFadeIn());
+        c.fadeOut = toEngine (clip.getFadeOut());
+        c.fadeInCurve = clip.getFadeInCurve();
+        c.fadeOutCurve = clip.getFadeOutCurve();
+        return c;
+    }
+
+    /** A clip that plays part of a stretched copy: from `from` in it, for `length` samples. */
+    ClipPlayback playbackOf (const ClipPiece& piece, const AudioData& stretched, std::int64_t from, std::int64_t length,
+                             const TempoMap& tempo, double sampleRate)
+    {
+        const auto& clip = piece.clip;
+        const warp::ClipTiming timing (clip);
+        const auto startSeconds = clip.getStartSeconds (tempo);
+        const auto outputAt = [&] (double played)
+        {
+            return (std::int64_t) std::llround ((tempo.ticksToSeconds ((Tick) std::llround (timing.tickAt (tempo, played))) - startSeconds) * sampleRate);
+        };
+
+        ClipPlayback c;
+        c.audio = &stretched;
+        c.start = piece.start;
+        c.duration = std::clamp<std::int64_t> (length, 1, std::max<std::int64_t> (1, stretched.samples.getNumSamples() - from));
+        c.offset = from;
+        c.contentLength = c.duration;
+        c.gain = std::pow (10.0f, (float) clip.getGainDb() / 20.0f);
+        c.fadeIn = std::clamp<std::int64_t> (outputAt ((double) clip.getFadeIn()), 0, c.duration);
+        c.fadeOut = std::clamp<std::int64_t> (c.duration - outputAt ((double) (clip.getDuration() - clip.getFadeOut())), 0, c.duration);
+        c.fadeInCurve = clip.getFadeInCurve();
+        c.fadeOutCurve = clip.getFadeOutCurve();
+        return c;
+    }
+
     void addClips (TrackPlayback& playback, TimelineSnapshot& snapshot, const Track& track, double sampleRate,
                    const AudioResolver& resolver, const StretchResolver& stretcher)
     {
+        const auto& tempo = snapshot.tempo;
+        std::vector<ClipPiece> pieces;
+
         for (const auto& clip : clips::clipsOnTrack (track.getState()))
         {
-            auto audio = resolver (clip.getFile());
+            ClipPiece piece { clip, resolver (clip.getFile()), 0, std::nullopt, 0 };
 
-            if (audio == nullptr || audio->sampleRate != sampleRate || audio->samples.getNumSamples() == 0)
+            if (piece.audio == nullptr || piece.audio->sampleRate != sampleRate || piece.audio->samples.getNumSamples() == 0)
                 continue;   // not loaded yet (or missing): silent for now
 
-            // A clip following the tempo (or transposed): its stretched audio, from its start to
-            // its end, played straight through.
-            if (stretcher && warp::needsStretching (clip, snapshot.tempo))
+            piece.start = (std::int64_t) std::llround (clip.getStartSeconds (tempo) * sampleRate);
+
+            // Following the tempo (or transposed): it plays a stretched copy.
+            if (stretcher && warp::needsStretching (clip, tempo))
             {
-                if (auto stretched = stretcher (StretchJob::make (clip, snapshot.tempo, audio));
-                    stretched != nullptr && stretched->sampleRate == sampleRate && stretched->samples.getNumSamples() > 0)
+                piece.job = StretchJob::make (clip, tempo, piece.audio);
+                piece.length = piece.job->outputLength;
+            }
+
+            pieces.push_back (std::move (piece));
+        }
+
+        std::stable_sort (pieces.begin(), pieces.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
+
+        // Stretched clips that carry on where the one before stops (a recording cut in two) are
+        // stretched together, so the cut can't be heard. Up to about a minute at a time: a longer
+        // one would take a while to make again after each change.
+        std::vector<int> runOf (pieces.size(), -1);   // which stretched copy each clip plays (-1: none)
+        int runs = 0;
+
+        for (size_t i = 0; i < pieces.size();)
+        {
+            if (! pieces[i].job)
+            {
+                playback.clips.push_back (playbackOf (pieces[i], sampleRate));
+                snapshot.keepAlive.push_back (pieces[i].audio);
+                ++i;
+                continue;
+            }
+
+            auto job = *pieces[i].job;
+            auto end = i + 1;
+
+            while (end < pieces.size() && pieces[end].job && job.outputLength < (std::int64_t) (60.0 * sampleRate)
+                   && job.append (*pieces[end].job, pieces[end].start - pieces[i].start))
+            {
+                pieces[end - 1].length = pieces[end].start - pieces[end - 1].start;   // no gap from rounding
+                ++end;
+            }
+
+            const auto stretched = stretcher (job);
+            const auto usable = stretched.audio != nullptr && stretched.audio->sampleRate == sampleRate;
+
+            for (auto k = i; k < end; ++k)
+            {
+                auto& piece = pieces[k];
+                auto from = stretched.offset + piece.start - pieces[i].start, length = piece.length;
+
+                if (stretched.earlier != nullptr)
                 {
-                    const warp::ClipTiming timing (clip);
-                    const auto startSeconds = clip.getStartSeconds (snapshot.tempo);
-                    const auto outputAt = [&] (double played)
-                    {
-                        return (std::int64_t) std::llround ((snapshot.tempo.ticksToSeconds ((Tick) std::llround (timing.tickAt (snapshot.tempo, played)))
-                                                             - startSeconds) * sampleRate);
-                    };
+                    // An earlier copy, while the right one is made: from where it plays the same
+                    // moment of the recording.
+                    const auto& map = stretched.earlier->map;
+                    const auto at = (std::int64_t) std::llround (dsp::timestretch::outputAt (map, piece.job->map.front().input));
+                    from = stretched.offset + at;
+                    length = at < 0 ? 0 : std::min (length, stretched.earlier->outputLength - at);
+                }
 
-                    const auto length = (std::int64_t) stretched->samples.getNumSamples();
-                    ClipPlayback c;
-                    c.audio = stretched.get();
-                    c.start = (std::int64_t) std::llround (startSeconds * sampleRate);
-                    c.duration = length;
-                    c.offset = 0;
-                    c.contentLength = length;
-                    c.gain = std::pow (10.0f, (float) clip.getGainDb() / 20.0f);
-                    c.fadeIn = std::clamp<std::int64_t> (outputAt ((double) clip.getFadeIn()), 0, length);
-                    c.fadeOut = std::clamp<std::int64_t> (length - outputAt ((double) (clip.getDuration() - clip.getFadeOut())), 0, length);
-                    c.fadeInCurve = clip.getFadeInCurve();
-                    c.fadeOutCurve = clip.getFadeOutCurve();
+                if (usable && length > 0 && from >= 0 && from < stretched.audio->samples.getNumSamples())
+                {
+                    runOf[k] = runs;
+                    playback.clips.push_back (playbackOf (piece, *stretched.audio, from, length, tempo, sampleRate));
+                    snapshot.keepAlive.push_back (stretched.audio);
+                }
+                else
+                {
+                    playback.clips.push_back (playbackOf (piece, sampleRate));
+                }
 
-                    playback.clips.push_back (c);
-                    snapshot.keepAlive.push_back (std::move (stretched));
-                    snapshot.keepAlive.push_back (std::move (audio));
+                snapshot.keepAlive.push_back (piece.audio);
+            }
+
+            ++runs;
+            i = end;
+        }
+
+        // Where a recording carries on from one clip into the next, but not in the same copy (one
+        // is stretched and the other isn't, or differently): a very short crossfade, no click.
+        const auto shortFade = (std::int64_t) (0.005 * sampleRate);
+
+        for (size_t i = 0; i < pieces.size(); ++i)
+        {
+            auto& left = playback.clips[i];
+
+            if (left.fadeOut > 0 || left.duration < 4 * shortFade)
+                continue;
+
+            if (i + 1 < pieces.size())
+            {
+                if (runOf[i] == runOf[i + 1] && std::abs (left.start + left.duration - playback.clips[i + 1].start) <= 1)
+                    continue;   // the same copy carries on
+
+                auto& right = playback.clips[i + 1];
+                const auto jobOf = [&] (const ClipPiece& p) { return p.job ? *p.job : StretchJob::make (p.clip, tempo, p.audio); };
+
+                if ((runOf[i] >= 0 || runOf[i + 1] >= 0) && right.fadeIn == 0 && right.duration >= 4 * shortFade
+                    && std::abs (left.start + left.duration - right.start) <= 1
+                    && (left.loop || left.offset + left.duration + shortFade <= left.audio->samples.getNumSamples())
+                    && jobOf (pieces[i]).continuesInto (jobOf (pieces[i + 1]), pieces[i + 1].start - pieces[i].start))
+                {
+                    left.duration += shortFade;
+                    left.fadeOut = right.fadeIn = shortFade;
+                    left.fadeOutCurve = right.fadeInCurve = FadeCurve::linear;
                     continue;
                 }
             }
 
-            // Everything in samples at the engine's rate.
-            const auto ratio = sampleRate / clip.getSourceRate();
-            auto toEngine = [ratio] (juce::int64 sourceSamples) { return (std::int64_t) std::llround ((double) sourceSamples * ratio); };
-
-            ClipPlayback c;
-            c.audio = audio.get();
-            c.start = (std::int64_t) std::llround (clip.getStartSeconds (snapshot.tempo) * sampleRate);
-            c.duration = std::max<std::int64_t> (1, toEngine (clip.getDuration()));
-            c.offset = std::clamp<std::int64_t> (toEngine (clip.getOffset()), 0, audio->samples.getNumSamples() - 1);
-            c.contentLength = std::max<std::int64_t> (1, toEngine (clip.getContentLength()));
-            c.phase = toEngine (clip.getPhase()) % c.contentLength;
-            c.loop = clip.isLooping();
-            c.gain = std::pow (10.0f, (float) clip.getGainDb() / 20.0f);
-            c.fadeIn = toEngine (clip.getFadeIn());
-            c.fadeOut = toEngine (clip.getFadeOut());
-            c.fadeInCurve = clip.getFadeInCurve();
-            c.fadeOutCurve = clip.getFadeOutCurve();
-
-            playback.clips.push_back (c);
-            snapshot.keepAlive.push_back (std::move (audio));
+            // Stretching spreads each sound a little: without a fade, a drum hit just after a
+            // stretched clip's end would be heard as a tick there.
+            if (runOf[i] >= 0)
+            {
+                left.fadeOut = shortFade;
+                left.fadeOutCurve = FadeCurve::linear;
+            }
         }
-
-        std::sort (playback.clips.begin(), playback.clips.end(),
-                   [] (const ClipPlayback& a, const ClipPlayback& b) { return a.start < b.start; });
     }
 }
 
@@ -528,7 +647,10 @@ void TimelineSync::update()
     StretchResolver stretcher = [this, &stretches] (const StretchJob& job)
     {
         stretches.insert (job.key);
-        return stretchCache.get (job).audio;
+        auto stretched = stretchCache.get (job);
+        if (stretched.earlier != nullptr)
+            stretches.insert (stretched.earlier->key);   // (still playing: don't forget it yet)
+        return stretched;
     };
 
     auto snapshot = buildTimelineSnapshot (project, cache.getTargetSampleRate(), resolver, &mixerResources, focusedTrack, partLoop,

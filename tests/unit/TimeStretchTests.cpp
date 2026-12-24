@@ -208,3 +208,63 @@ TEST_CASE ("Stretching is quick enough to do in the background", "[stretch][!ben
     CHECK (out.getNumSamples() == 600000);
     CHECK (seconds < 12.5);   // at least faster than it plays, even on a slow test machine
 }
+
+TEST_CASE ("Hits keep their natural speed for a moment, and stay where they were", "[stretch]")
+{
+    using timestretch::MapPoint;
+
+    // Four seconds played in five, with hits at 1, 1.5 and 3 seconds, and a warp marker on the
+    // second one (found 2 ms after it).
+    const std::vector<MapPoint> map { { 0.0, 0.0 }, { 90000.0, 72000.0 }, { 240000.0, 192000.0 } };
+    const std::vector<double> starts { 48000.0, 72096.0, 144000.0, 500000.0 };
+    const auto shaped = timestretch::keepHits (map, starts, rate);
+
+    // Every point of the map and every hit is where it was.
+    for (const auto input : { 0.0, 48000.0, 72000.0, 144000.0, 192000.0 })
+        CHECK (timestretch::outputAt (shaped, input) == Catch::Approx (timestretch::outputAt (map, input)).margin (0.01));
+
+    // For 50 ms after each one, the speed is natural; what's left makes up for it.
+    for (const auto input : { 48000.0, 72000.0, 144000.0 })
+    {
+        INFO ("the hit at " << input);
+        const auto at = timestretch::outputAt (shaped, input);
+        CHECK (timestretch::inputAt (shaped, at + 1200.0) == Catch::Approx (input + 1200.0).margin (0.01));
+        CHECK (timestretch::inputAt (shaped, at + 2400.0) == Catch::Approx (input + 2400.0).margin (0.01));
+        CHECK (timestretch::inputAt (shaped, at + 4800.0) < input + 4800.0 - 100.0);
+    }
+
+    REQUIRE (shaped.size() == 8);
+    for (size_t i = 1; i < shaped.size(); ++i)
+    {
+        CHECK (shaped[i].output > shaped[i - 1].output);
+        CHECK (shaped[i].input > shaped[i - 1].input);
+    }
+
+    // Hits close together leave room to stretch in between; at the natural speed nothing changes.
+    const std::vector<double> close { 10000.0, 12000.0, 14000.0 };
+    const auto busy = timestretch::keepHits (map, close, rate);
+    CHECK (timestretch::inputAt (busy, timestretch::outputAt (map, 10000.0) + 1200.0) == Catch::Approx (11200.0).margin (0.01));
+    CHECK (timestretch::outputAt (busy, 12000.0) == Catch::Approx (15000.0).margin (0.01));
+    CHECK (timestretch::keepHits ({ { 0.0, 0.0 }, { 96000.0, 96000.0 } }, close, rate).size() == 2);
+    CHECK (timestretch::keepHits (map, {}, rate).size() == map.size());
+}
+
+TEST_CASE ("Finding a place in a time map works both ways", "[stretch]")
+{
+    using timestretch::MapPoint;
+    const std::vector<MapPoint> map { { 0.0, 100.0 }, { 1000.0, 600.0 }, { 1500.0, 1600.0 }, { 4000.0, 2000.0 } };
+
+    for (const auto output : { -200.0, 0.0, 1.0, 999.0, 1000.0, 1250.0, 1500.0, 3999.0, 4000.0, 6000.0 })
+    {
+        INFO ("output " << output);
+        CHECK (timestretch::outputAt (map, timestretch::inputAt (map, output)) == Catch::Approx (output).margin (1.0e-6));
+    }
+
+    CHECK (timestretch::inputAt (map, 500.0) == Catch::Approx (350.0));
+    CHECK (timestretch::inputAt (map, 1250.0) == Catch::Approx (1100.0));
+    CHECK (timestretch::inputAt (map, -200.0) == Catch::Approx (0.0).margin (1.0e-9));   // carried on before...
+    CHECK (timestretch::inputAt (map, 6500.0) == Catch::Approx (2400.0));                // ...and after
+    CHECK (timestretch::inputAt ({}, 7.0) == 7.0);
+    CHECK (timestretch::inputAt ({ { 5.0, 50.0 } }, 7.0) == 52.0);
+    CHECK (timestretch::outputAt ({ { 5.0, 50.0 } }, 52.0) == 7.0);
+}
