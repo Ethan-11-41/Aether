@@ -1,7 +1,9 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "Exporter.h"
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <random>
 #include <set>
 
@@ -11,6 +13,7 @@
 #include "dsp/DrumKit.h"
 #include "io/AudioImport.h"
 #include "io/Mp3Encoder.h"
+#include "model/Automation.h"
 #include "model/ClipEdits.h"
 #include "model/MidiClips.h"
 #include "model/TimelineEdits.h"
@@ -48,16 +51,103 @@ ExportRange exportRange (const Project& project, bool loopRegionOnly)
 }
 
 //==============================================================================
+bool RenderCache::stretch (const std::vector<StretchJob>& jobs, const std::function<bool (float)>& progress)
+{
+    struct Work
+    {
+        const StretchJob* job;
+        std::shared_ptr<const AudioData> result;
+    };
+
+    std::vector<Work> work;
+    std::set<juce::String> wanted;
+    std::int64_t total = 0;
+
+    for (const auto& job : jobs)
+        if (stretched.count (job.key) == 0 && wanted.insert (job.key).second)
+        {
+            work.push_back ({ &job, {} });
+            total += job.outputLength;
+        }
+
+    if (work.empty())
+        return true;
+
+    // The longest first, so they don't end up waiting for one that started last.
+    std::stable_sort (work.begin(), work.end(), [] (const Work& a, const Work& b) { return a.job->outputLength > b.job->outputLength; });
+
+    std::atomic<bool> stop { false };
+    std::atomic<int> left { (int) work.size() };
+    std::atomic<std::int64_t> done { 0 };
+
+    auto report = [this, reported = -1] (int now) mutable
+    {
+        if (now != reported && onStretching)
+            onStretching (now);
+
+        reported = now;
+    };
+
+    report ((int) work.size());
+
+    // (Low priority: the app stays responsive, and can play meanwhile.)
+    juce::ThreadPool workers (juce::ThreadPoolOptions{}.withThreadName ("Aether export stretching")
+                                                       .withNumberOfThreads (juce::jlimit (1, 8, juce::SystemStats::getNumCpus()))
+                                                       .withDesiredThreadPriority (juce::Thread::Priority::low));
+
+    for (auto& w : work)
+        workers.addJob ([&w, &stop, &left, &done]
+        {
+            if (! stop)
+                w.result = w.job->render ([&stop] { return stop.load(); });
+
+            done += w.job->outputLength;
+            --left;
+        });
+
+    while (left > 0)
+    {
+        if (progress && ! progress ((float) ((double) done.load() / (double) std::max<std::int64_t> (1, total))))
+        {
+            stop = true;
+            workers.removeAllJobs (true, -1);
+            report (0);
+            return false;
+        }
+
+        juce::Thread::sleep (20);
+        report (left);
+    }
+
+    workers.removeAllJobs (false, -1);   // (they're done: only for the threads to let go of them)
+    report (0);
+
+    for (auto& w : work)
+        stretched[w.job->key] = std::move (w.result);
+
+    return true;
+}
+
+StretchedAudio RenderCache::find (const StretchJob& job) const
+{
+    const auto it = stretched.find (job.key);
+    return it != stretched.end() ? StretchedAudio (it->second) : StretchedAudio();
+}
+
+//==============================================================================
 juce::Result renderProject (const Project& project, const ProjectLocation& location, double sampleRate,
                             ExportRange range, bool includeTail, juce::AudioBuffer<float>& output,
-                            const std::function<bool (float)>& progress)
+                            const std::function<bool (float)>& progress, RenderCache* shared)
 {
     if (range.end <= range.start)
         return juce::Result::fail ("There's nothing to export: the song has no clips (or the loop region is empty).");
 
+    std::optional<RenderCache> own;
+    auto& renderCache = shared != nullptr ? *shared : own.emplace (sampleRate);
+    jassert (renderCache.files.getTargetSampleRate() == sampleRate);
+
     // Load every clip's audio at the export's sample rate.
-    AudioFileCache cache;
-    cache.setTargetSampleRate (sampleRate);
+    auto& cache = renderCache.files;
 
     for (const auto& clip : clips::allClips (project))
         if (! clip.isMidi())
@@ -79,24 +169,58 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
                     cache.getAudio (resolveClipFile (location, sound));
     }
 
-    cache.waitUntilIdle();
+    while (cache.isBusy())
+    {
+        if (progress && ! progress (0.0f))
+            return juce::Result::fail ("Cancelled.");
 
-    // A private engine, playing the song from the start of the range.
+        juce::Thread::sleep (5);
+    }
+
     MixerResources resources;
-    auto snapshot = buildTimelineSnapshot (project, sampleRate, [&cache, &location] (const juce::String& file)
+    const auto build = [&] (const StretchResolver& stretcher)
     {
-        return cache.getAudio (resolveClipFile (location, file));
-    }, &resources, {}, {}, location.getFolder(), [] (const StretchJob& job)
+        return buildTimelineSnapshot (project, sampleRate, [&cache, &location] (const juce::String& file)
+        {
+            return cache.getAudio (resolveClipFile (location, file));
+        }, &resources, {}, {}, location.getFolder(), stretcher);
+    };
+
+    // The clips that follow the tempo are stretched first, all together.
+    std::vector<StretchJob> jobs;
+    auto snapshot = build ([&jobs] (const StretchJob& job)
     {
-        return job.render();   // clips that follow the tempo, stretched now (export waits for them)
+        jobs.push_back (job);
+        return StretchedAudio();
     });
 
-    snapshot->loopEnabled = false;   // play straight through
-
-    const auto& tempo = snapshot->tempo;
+    const auto tempo = snapshot->tempo;
     const auto startSample = (std::int64_t) std::llround (tempo.ticksToSeconds (range.start) * sampleRate);
     const auto endSample = (std::int64_t) std::llround (tempo.ticksToSeconds (range.end) * sampleRate);
     const auto length = (int) (endSample - startSample);
+    auto stretchShare = 0.0f;   // of the progress
+
+    if (! jobs.empty())
+    {
+        // About how long it takes next to the rendering (stretching a minute takes about as long
+        // as playing two or three tracks of a minute).
+        auto toStretch = 0.0;
+        for (const auto& job : jobs)
+            if (renderCache.find (job).audio == nullptr)
+                toStretch += (double) job.outputLength / juce::jlimit (1, 8, juce::SystemStats::getNumCpus());
+
+        const auto toPlay = 0.4 * (double) length * std::max (1, project.getNumTracks());
+        stretchShare = (float) (toStretch / std::max (1.0, toStretch + toPlay));
+
+        if (! renderCache.stretch (jobs, [&] (float done) { return ! progress || progress (stretchShare * done); }))
+            return juce::Result::fail ("Cancelled.");
+
+        snapshot = build ([&renderCache] (const StretchJob& job) { return renderCache.find (job); });
+    }
+
+    snapshot->loopEnabled = false;   // play straight through
+
+    // A private engine, playing the song from the start of the range.
 
     constexpr int blockSize = 512;
     AudioEngine engine;
@@ -118,7 +242,7 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
         {
             engine.collectGarbage();
 
-            if (progress && ! progress ((float) done / (float) length))
+            if (progress && ! progress (stretchShare + (1.0f - stretchShare) * (float) done / (float) length))
                 return juce::Result::fail ("Cancelled.");
         }
     }
@@ -253,6 +377,60 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
 }
 
 //==============================================================================
+namespace
+{
+    /** True if a track is never heard: muted all along. (A muted track is silent everywhere, its
+        sends included.) */
+    bool isAlwaysMuted (const Project& project, const Track& track)
+    {
+        const auto mute = automation::Target::mute();
+
+        if (! automation::isAutomated (project, track.getId(), mute))
+            return track.isMuted();
+
+        const auto points = automation::pointsOf (automation::findLane (project, track.getId(), mute));
+        return std::all_of (points.begin(), points.end(), [] (const automation::Point& p) { return p.value >= 0.5f; });
+    }
+
+    /** A private copy of the project for one render, with only what's heard in it: without muted
+        tracks, without recordings that don't play in the range, and for a stem without any
+        track but its own (the buses stay). */
+    juce::ValueTree copyForRender (const Project& project, ExportRange range, const juce::String& stemOf = {})
+    {
+        auto copy = project.getState().createCopy();
+        auto tracks = copy.getChildWithName (ids::Tracks);
+        const auto tempo = timeline::buildTempoMap (project);
+        const auto from = tempo.secondsToTicks (std::max (0.0, tempo.ticksToSeconds (range.start) - 1.0));
+        const auto to = tempo.secondsToTicks (tempo.ticksToSeconds (range.end) + 1.0);
+
+        for (int i = tracks.getNumChildren(); --i >= 0;)
+        {
+            auto state = tracks.getChild (i);
+            const auto track = project.findTrack (state[ids::id].toString());
+
+            if (! track.isValid() || track.isBus())
+                continue;
+
+            // (A soloed track stays even if it's muted: the solo silences the others.)
+            if (stemOf.isNotEmpty() ? track.getId() != stemOf : isAlwaysMuted (project, track) && ! track.isSoloed())
+            {
+                tracks.removeChild (i, nullptr);
+                continue;
+            }
+
+            for (const auto& clip : clips::clipsOnTrack (state))
+                if (! clip.isMidi() && (clip.getEnd (tempo) < from || clip.getStart() > to))
+                    clip.getState().getParent().removeChild (clip.getState(), nullptr);
+        }
+
+        if (stemOf.isNotEmpty())
+            for (auto track : tracks)
+                track.setProperty (ids::solo, track[ids::id].toString() == stemOf, nullptr);
+
+        return copy;
+    }
+}
+
 juce::StringArray ExportJob::stemTracks (const Project& project)
 {
     juce::StringArray ids;
@@ -261,7 +439,7 @@ juce::StringArray ExportJob::stemTracks (const Project& project)
     {
         const auto track = project.getTrack (i);
 
-        if (! track.isBus() && ! track.isMuted() && ! clips::clipsOnTrack (track.getState()).isEmpty())
+        if (! track.isBus() && ! isAlwaysMuted (project, track) && ! clips::clipsOnTrack (track.getState()).isEmpty())
             ids.add (track.getId());
     }
 
@@ -289,7 +467,7 @@ ExportJob::ExportJob (const Project& project, const ProjectLocation& projectLoca
 
     // The mix: the project as you hear it now (mutes and solos included).
     if (options.mix)
-        renders.push_back ({ "Mix", project.getState().createCopy(), plan (options.folder, options.name) });
+        renders.push_back ({ "Mix", copyForRender (project, range), plan (options.folder, options.name) });
 
     // Stems: each track on its own (soloed), through its buses, effects and the master.
     if (options.stems)
@@ -298,13 +476,8 @@ ExportJob::ExportJob (const Project& project, const ProjectLocation& projectLoca
 
         for (const auto& id : stemTracks (project))
         {
-            auto copy = project.getState().createCopy();
-
-            for (auto track : copy.getChildWithName (ids::Tracks))
-                track.setProperty (ids::solo, track[ids::id].toString() == id, nullptr);
-
             const auto name = project.findTrack (id).getName();
-            renders.push_back ({ "Stem: " + name, copy, plan (stemFolder, options.name + " - " + name) });
+            renders.push_back ({ "Stem: " + name, copyForRender (project, range, id), plan (stemFolder, options.name + " - " + name) });
         }
     }
 }
@@ -316,7 +489,9 @@ juce::String ExportJob::getCurrentStep() const
     if (! juce::isPositiveAndBelow (index, (int) renders.size()))
         return {};
 
-    return renders[(size_t) index].label + " (" + juce::String (index + 1) + " of " + juce::String ((int) renders.size()) + ")";
+    const auto stretching = stretchesLeft.load();
+    return renders[(size_t) index].label + " (" + juce::String (index + 1) + " of " + juce::String ((int) renders.size()) + ")"
+           + (stretching > 0 ? ", stretching clips to the song's tempo (" + juce::String (stretching) + " to go)" : juce::String());
 }
 
 juce::Result ExportJob::run()
@@ -331,6 +506,8 @@ juce::Result ExportJob::run()
         return juce::Result::fail ("Couldn't create the folder " + options.folder.getFullPathName() + ".");
 
     const auto count = (float) renders.size();
+    RenderCache shared (options.sampleRate);
+    shared.onStretching = [this] (int left) { stretchesLeft = left; };
 
     for (size_t i = 0; i < renders.size(); ++i)
     {
@@ -343,7 +520,8 @@ juce::Result ExportJob::run()
         {
             progress = ((float) i + done * 0.9f) / count;
             return ! cancelled.load();
-        });
+        }, &shared);
+        numStretched = shared.getNumStretched();
 
         if (result.failed())
             return result;

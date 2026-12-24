@@ -98,6 +98,9 @@ public:
     /** How many files are loaded or loading (for the tests). */
     int getNumEntries() const;
 
+    /** True while files are being loaded. */
+    bool isBusy() const   { return loader.getNumJobs() > 0; }
+
     /** Waits until all loading has finished (for tests). */
     void waitUntilIdle();
 

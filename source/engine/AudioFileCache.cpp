@@ -161,7 +161,7 @@ int AudioFileCache::getNumEntries() const
 
 void AudioFileCache::waitUntilIdle()
 {
-    while (loader.getNumJobs() > 0)
+    while (isBusy())
         juce::Thread::sleep (2);
 }
 

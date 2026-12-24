@@ -8,13 +8,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "dsp/DrumKit.h"
 #include "engine/Exporter.h"
 #include "io/Mp3Encoder.h"
+#include "model/Automation.h"
 #include "model/ClipEdits.h"
 #include "model/EditCommands.h"
 #include "model/MidiClips.h"
 #include "model/Mixer.h"
 #include "model/TimelineEdits.h"
+#include "model/Warp.h"
 
 using namespace aether;
 using Catch::Matchers::WithinAbs;
@@ -268,4 +271,203 @@ TEST_CASE ("MIDI tracks are exported too, and an export can be cancelled", "[exp
     const auto cancelled = renderProject (f.project, f.location, rate, exportRange (f.project, false), false, out,
                                           [] (float) { return false; });
     CHECK (cancelled.getErrorMessage() == "Cancelled.");
+}
+
+TEST_CASE ("Clips that follow the tempo are stretched once for the mix and all the stems", "[export][stems][stretch]")
+{
+    Fixture f;
+    const auto clipsOf = [&f] (const juce::String& track) { return clips::clipsOnTrack (f.project.findTrack (track).getState()); };
+    REQUIRE (edit::setFollowTempo (f.project, { clipsOf (f.a)[0].getId(), clipsOf (f.b)[0].getId() }, true));
+    REQUIRE (edit::setTempo (f.project, 0, 100.0));   // slower: both are stretched
+    REQUIRE (edit::setClipTranspose (f.project, { clipsOf (f.b)[0].getId() }, 2.0));   // (each differently)
+
+    // A muted track with a stretched clip isn't heard, so it's left out (it has no stem either).
+    const auto muted = edit::addTrack (f.project, TrackKind::audio, -1, true, "Muted").getId();
+    const auto third = edit::addAudioClip (f.project, muted, { "Audio/tone.wav", "tone", rate, 48000 }, q);
+    REQUIRE (edit::setFollowTempo (f.project, { third }, true));
+    edit::setClipTranspose (f.project, { third }, 3.0);
+    edit::setMuted (f.project, { muted }, true);
+
+    auto options = f.options (ExportFormat::wav, 32);
+    options.stems = true;
+    ExportJob job (f.project, f.location, options);
+    REQUIRE (job.run().wasOk());
+    REQUIRE (job.getFiles().size() == 3);   // the mix and two stems
+    CHECK (job.getNumStretched() == 2);
+
+    // Exactly the whole song played by the engine, and the stems still add up to it.
+    juce::AudioBuffer<float> whole;
+    REQUIRE (renderProject (f.project, f.location, rate, exportRange (f.project, false), false, whole).wasOk());
+    const auto mix = Fixture::read (job.getFiles()[0]);
+    const auto stemA = Fixture::read (job.getFiles()[1]);
+    const auto stemB = Fixture::read (job.getFiles()[2]);
+    REQUIRE (mix.getNumSamples() == whole.getNumSamples());
+    CHECK (mix.getMagnitude (0, 0, mix.getNumSamples()) > 0.1f);
+
+    for (int i = 0; i < mix.getNumSamples(); i += 53)
+    {
+        REQUIRE (mix.getSample (0, i) == whole.getSample (0, i));
+        REQUIRE_THAT (stemA.getSample (0, i) + stemB.getSample (0, i), WithinAbs (mix.getSample (0, i), 1.0e-5));
+    }
+}
+
+TEST_CASE ("What's left out of an export is never something you'd hear", "[export][stems]")
+{
+    Fixture f;
+    const auto mixOf = [&f] (int& stems)
+    {
+        auto options = f.options (ExportFormat::wav, 32);
+        options.stems = true;
+        ExportJob job (f.project, f.location, options);
+        REQUIRE (job.run().wasOk());
+        stems = job.getFiles().size() - 1;
+        return Fixture::read (job.getFiles()[0]);
+    };
+    const auto level = [] (const juce::AudioBuffer<float>& audio, double from, double to)
+    {
+        return audio.getMagnitude (0, (int) (from * rate), (int) ((to - from) * rate));
+    };
+
+    // Track A is muted, but its mute lane lets it through after 1 s: it's in the mix from there
+    // on, and has a stem.
+    int stems = 0;
+    edit::setMuted (f.project, { f.a }, true);
+    const auto lane = edit::showAutomationLane (f.project, f.a, automation::Target::mute());
+    edit::addAutomationPoint (f.project, lane, 0, 1.0f);
+    edit::addAutomationPoint (f.project, lane, 2 * q, 0.0f);
+    auto mix = mixOf (stems);
+    CHECK (stems == 2);
+    CHECK (level (mix, 0.5, 0.95) == 0.0f);
+    CHECK (level (mix, 1.05, 1.45) > 0.2f);
+
+    // Muted all along by its lane: no stem, and it isn't heard.
+    REQUIRE (edit::moveAutomationPoint (f.project, lane, 1, 2 * q, 1.0f));
+    mix = mixOf (stems);
+    CHECK (stems == 1);
+    CHECK (level (mix, 0.5, 1.45) == 0.0f);
+    CHECK (level (mix, 1.6, 2.4) > 0.2f);
+
+    // Soloed as well: its solo still silences the other track, as when playing.
+    edit::setSoloed (f.project, { f.a }, true);
+    mix = mixOf (stems);
+    CHECK (level (mix, 0.0, 2.4) == 0.0f);
+}
+
+TEST_CASE ("Exporting the loop region leaves the recordings outside it alone", "[export][stretch]")
+{
+    Fixture f;
+    const auto all = clips::allClips (f.project);
+    REQUIRE (edit::setFollowTempo (f.project, { all[0].getId(), all[1].getId() }, true));
+    const auto late = edit::addAudioClip (f.project, f.b, { "Audio/tone.wav", "tone", rate, 48000 }, 40 * q);
+    REQUIRE (edit::setFollowTempo (f.project, { late }, true));
+    REQUIRE (edit::setClipTranspose (f.project, { late }, 2.0));   // (so it isn't stretched like the others)
+    REQUIRE (edit::setTempo (f.project, 0, 100.0));
+
+    edit::setLoopRange (f.project, 40 * q, 42 * q);
+    auto options = f.options (ExportFormat::wav, 32);
+    options.loopRegionOnly = true;
+    ExportJob job (f.project, f.location, options);
+    REQUIRE (job.run().wasOk());
+    CHECK (job.getNumStretched() == 1);
+
+    juce::AudioBuffer<float> whole;
+    REQUIRE (renderProject (f.project, f.location, rate, exportRange (f.project, true), false, whole).wasOk());
+    const auto mix = Fixture::read (job.getFiles()[0]);
+    REQUIRE (mix.getNumSamples() == whole.getNumSamples());
+    CHECK (mix.getMagnitude (0, 0, mix.getNumSamples()) > 0.1f);
+
+    for (int i = 0; i < mix.getNumSamples(); i += 53)
+        REQUIRE (mix.getSample (0, i) == whole.getSample (0, i));
+}
+
+TEST_CASE ("An export can be cancelled while its clips are being stretched", "[export][stretch]")
+{
+    Fixture f;
+    const auto all = clips::allClips (f.project);
+    REQUIRE (edit::setFollowTempo (f.project, { all[0].getId(), all[1].getId() }, true));
+    REQUIRE (edit::setClipTranspose (f.project, { all[1].getId() }, 2.0));
+    REQUIRE (edit::setTempo (f.project, 0, 100.0));
+
+    // One of them repeats for five minutes, so stretching it takes a while.
+    edit::setClipLooping (f.project, all[0].getId(), true);
+    REQUIRE (edit::trimClipEnd (f.project, all[0].getId(), 500 * q));
+
+    RenderCache shared (rate);
+    std::vector<int> left;
+    shared.onStretching = [&left] (int n) { left.push_back (n); };
+
+    // Stopped while they are being stretched (when that starts, it says how many there are).
+    juce::AudioBuffer<float> out;
+    const auto result = renderProject (f.project, f.location, rate, exportRange (f.project, false), false, out,
+                                       [&left] (float) { return left.empty(); }, &shared);
+    CHECK (result.getErrorMessage() == "Cancelled.");
+    CHECK (shared.getNumStretched() == 0);
+    REQUIRE (left.size() == 2);
+    CHECK (left.front() == 2);
+    CHECK (left.back() == 0);   // nothing goes on in the background
+    REQUIRE (edit::trimClipEnd (f.project, all[0].getId(), 9 * q));
+
+    // The same cache can still be used, and its progress only goes up.
+    auto last = 0.0f;
+    bool onlyUp = true;
+    const auto again = renderProject (f.project, f.location, rate, exportRange (f.project, false), false, out, [&] (float done)
+    {
+        onlyUp = onlyUp && done >= last;
+        last = done;
+        return true;
+    }, &shared);
+    REQUIRE (again.wasOk());
+    CHECK (onlyUp);
+    CHECK (last == 1.0f);
+    CHECK (shared.getNumStretched() == 2);
+
+    ExportJob job (f.project, f.location, f.options (ExportFormat::wav));
+    job.cancel();
+    CHECK (job.run().getErrorMessage() == "Cancelled.");
+    CHECK (job.getFiles().isEmpty());
+}
+
+TEST_CASE ("A stem is exactly what you'd hear with its track soloed", "[export][stems]")
+{
+    // Instruments, a reverb bus fed before and after the fader, and effects on a track and the master.
+    Fixture f;
+    const auto keys = edit::addTrack (f.project, TrackKind::midi, -1, true, "Keys").getId();
+    edit::addMidiClip (f.project, keys, "Chords", 0, 6 * q, { { 60, 100, 0, 2 * q }, { 64, 80, q, 2 * q }, { 67, 90, 3 * q, 2 * q } });
+    const auto drums = edit::addTrack (f.project, TrackKind::midi, -1, true, "Drums").getId();
+    REQUIRE (edit::setInstrumentType (f.project, drums, dsp::drumkit::typeId));
+    edit::addMidiClip (f.project, drums, "Beat", 0, 6 * q, { { 36, 110, 0, q / 4 }, { 42, 60, q / 2, q / 4 }, { 38, 100, q, q / 4 }, { 42, 60, 3 * q / 2, q / 4 } });
+
+    const auto bus = edit::addTrack (f.project, TrackKind::bus, -1, true, "Reverb").getId();
+    edit::addInsert (f.project, bus, "reverb");
+    for (const auto& id : { f.a, keys, drums })
+        edit::addSend (f.project, id, bus);
+    edit::addInsert (f.project, keys, "chorus");
+    edit::addInsert (f.project, mixer::masterId, "compressor");
+
+    auto options = f.options (ExportFormat::wav, 32);
+    options.stems = true;
+    ExportJob job (f.project, f.location, options);
+    REQUIRE (job.run().wasOk());
+
+    const auto tracks = ExportJob::stemTracks (f.project);
+    REQUIRE (tracks.size() == 4);
+    REQUIRE (job.getFiles().size() == 5);
+
+    for (int i = 0; i < tracks.size(); ++i)
+    {
+        INFO ("the stem of " << f.project.findTrack (tracks[i]).getName());
+        edit::setSoloed (f.project, tracks, false);
+        edit::setSoloed (f.project, { tracks[i] }, true);
+        juce::AudioBuffer<float> soloed;
+        REQUIRE (renderProject (f.project, f.location, rate, exportRange (f.project, false), false, soloed).wasOk());
+
+        const auto stem = Fixture::read (job.getFiles()[i + 1]);
+        REQUIRE (stem.getNumSamples() == soloed.getNumSamples());
+        CHECK (stem.getMagnitude (0, 0, stem.getNumSamples()) > 0.01f);
+        auto different = 0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int n = 0; n < stem.getNumSamples(); ++n)
+                different += stem.getSample (ch, n) != soloed.getSample (ch, n) ? 1 : 0;
+        CHECK (different == 0);
+    }
 }
