@@ -32,7 +32,8 @@ struct PitchMoment
     prepare() runs on the UI thread before the effect is first used and may allocate memory.
     process() runs on the audio thread: it must not allocate, lock or wait. The settings arrive
     with every call (in the order of the effect type's parameters), so an effect never has to
-    share data with the UI thread.
+    share data with the UI thread. The sound it gets holds only real numbers, none absurdly loud
+    (see BrokenSamples.h).
 
     An effect object lives as long as the insert does, so its tail (echoes, reverb) carries on
     while settings change.

@@ -13,9 +13,9 @@ namespace aether::ui
 
     On the left, an octave of piano keys: the lit ones are the notes it moves the voice to (click
     one to allow it or leave it out), with the key's name above and a button that finds the song's
-    key (and one to try the other key, if two fit nearly as well). On the right, the last few seconds: what was sung as one line, and where it was moved to
-    as another. The picture stands still while nobody sings, so a phrase can be looked at after
-    stopping. */
+    key (and one to try the other key, if two fit nearly as well). On the right, the last few
+    seconds: what was sung as one line, and where it was moved to as another. The picture stands
+    still while nobody sings, so a phrase can be looked at after stopping. */
 class PitchPicture final : public EffectPicture
 {
 public:

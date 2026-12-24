@@ -3,7 +3,9 @@
 // The mixer in the audio engine: volume, pan, mute, solo, buses, sends, the master, effects and
 // meters, checked on the actual sound that comes out.
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 #include <catch2/catch_test_macros.hpp>
@@ -392,6 +394,51 @@ TEST_CASE ("The reverb adds a tail, and the master can have effects", "[engine][
     const auto wet = f.play (24000);
     CHECK (wet.maxAbs (2000, 24000) > 0.001f);   // still ringing long after the sound stopped
     CHECK (wet.maxAbs (2000, 24000, false) > 0.001f);
+}
+
+TEST_CASE ("A broken sample doesn't break an effect, or the song", "[engine][mixer][effects]")
+{
+    // Not a number, infinite, or absurdly loud: from a damaged file, or a misbehaving driver. It
+    // used to go round in the reverb for ever: silence, until the song was opened again.
+    for (const auto& type : dsp::effectTypes())
+    {
+        if (type.isInstrument)
+            continue;
+
+        INFO (type.id.toStdString());
+        Fixture f;
+        const auto a = f.addTrackWithSound ("a");
+        f.addTrackWithSound ("b");
+        f.files.set ("Audio/a.wav", makeAudio (480000, [] (int i)
+        {
+            return i == 5000 ? std::numeric_limits<float>::quiet_NaN()
+                 : i == 6000 ? std::numeric_limits<float>::infinity()
+                 : i == 7000 ? 3.0e38f
+                 : i == 8000 ? -1.0e30f
+                             : 0.3f * std::sin (0.03f * (float) i);
+        }));
+        f.files.set ("Audio/b.wav", makeAudio (480000, [] (int) { return 0.0f; }));
+        const auto insert = edit::addInsert (f.project, a, type.id);
+        const auto out = f.play (96000);
+
+        CHECK (std::all_of (out.left.begin(), out.left.end(), [] (float x) { return std::isfinite (x) && std::abs (x) < 10.0f; }));
+        CHECK (std::all_of (out.right.begin(), out.right.end(), [] (float x) { return std::isfinite (x) && std::abs (x) < 10.0f; }));
+        CHECK (out.maxAbs (90000, 96000) > 0.02f);   // and the sound goes on
+
+        // Without an effect, or with it switched off, nothing broken gets to the sound card either.
+        f.engine.stop();
+        f.engine.locate (0);
+        edit::setInsertBypassed (f.project, insert, true);
+        const auto off = f.play (12000);
+        CHECK (std::all_of (off.left.begin(), off.left.end(), [] (float x) { return std::isfinite (x) && std::abs (x) < 10.0f; }));
+
+        f.engine.stop();
+        f.engine.locate (0);
+        edit::removeInsert (f.project, insert);
+        const auto without = f.play (12000);
+        CHECK (std::all_of (without.left.begin(), without.left.end(), [] (float x) { return std::isfinite (x) && std::abs (x) < 10.0f; }));
+        CHECK (without.maxAbs (9000, 12000) > 0.2f);
+    }
 }
 
 TEST_CASE ("Switching an effect on or off, or adding one while playing, fades instead of clicking", "[engine][mixer][effects]")

@@ -2,7 +2,7 @@
 #include "AudioEngine.h"
 
 #include "devices/MidiKeyboards.h"
-
+#include "dsp/BrokenSamples.h"
 #include "model/Mixer.h"
 #include "model/Recording.h"
 
@@ -549,6 +549,9 @@ void AudioEngine::runInsert (const InsertPlayback& insert, const dsp::EffectPara
     const auto count = std::min (numSamples, mixChunkSize);
     const auto listensAhead = insert.latency > 0 && insert.dry != nullptr;
 
+    dsp::silenceBrokenSamples (left, count);
+    dsp::silenceBrokenSamples (right, count);
+
     if (state.amount == target && target == 1.0f && ! listensAhead)
     {
         insert.effect->process (left, right, count, parameters, context);
@@ -785,6 +788,8 @@ void AudioEngine::mixChannels (const TimelineSnapshot& timeline, float* const* o
 
     applyGain (master.left, timeline.master.leftGain, rampSamples, left, numSamples);
     applyGain (master.right, timeline.master.rightGain, rampSamples, right, numSamples);
+    dsp::silenceBrokenSamples (left, numSamples);
+    dsp::silenceBrokenSamples (right, numSamples);
     updatePeak (master.peaks[0], blockPeak (left, numSamples));
     updatePeak (master.peaks[1], blockPeak (right, numSamples));
 

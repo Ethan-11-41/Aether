@@ -4,6 +4,7 @@
 #include "AudioImport.h"
 #include "SampleMapping.h"
 #include "SfzReader.h"
+#include "dsp/BrokenSamples.h"
 #include "dsp/DrumSounds.h"
 #include "dsp/PitchDetect.h"
 
@@ -23,6 +24,9 @@ int findRootKey (juce::AudioFormatManager& formats, const juce::File& file)
     const auto length = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 2.0));
     juce::AudioBuffer<float> sound ((int) std::min (2u, reader->numChannels), length);
     reader->read (&sound, 0, length, 0, true, sound.getNumChannels() > 1);
+
+    for (int ch = 0; ch < sound.getNumChannels(); ++ch)
+        dsp::silenceBrokenSamples (sound.getWritePointer (ch), length);
 
     if (const auto key = dsp::pitch::detectKey (sound, reader->sampleRate))
         return *key;

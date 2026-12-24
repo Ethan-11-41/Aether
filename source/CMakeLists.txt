@@ -12,6 +12,7 @@ add_library(aether_core STATIC
     dsp/DrumKit.cpp
     dsp/DrumKit.h
     dsp/Biquad.h
+    dsp/BrokenSamples.h
     dsp/ColourEffects.cpp
     dsp/ColourEffects.h
     dsp/Dynamics.cpp

@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "Resampler.h"
+#include "dsp/BrokenSamples.h"
 
 namespace aether
 {
@@ -211,6 +212,9 @@ void AudioFileCache::load (const juce::String& path, double rate, int gen)
 
         juce::AudioBuffer<float> original (channels, length);
         reader->read (&original, 0, length, 0, true, channels > 1);
+
+        for (int ch = 0; ch < channels; ++ch)
+            dsp::silenceBrokenSamples (original.getWritePointer (ch), length);   // (files with 32-bit floats can hold any)
 
         // Waveform peaks from the original samples.
         auto peaks = std::make_shared<WaveformPeaks>();

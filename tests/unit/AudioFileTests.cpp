@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 #include <catch2/catch_approx.hpp>
@@ -164,6 +165,61 @@ TEST_CASE ("The cache loads audio, makes peaks and converts to the engine rate",
     cache.waitUntilIdle();
     REQUIRE (cache.getAudio (file) != nullptr);
     CHECK (cache.getAudio (file)->samples.getNumSamples() == 96000);
+}
+
+TEST_CASE ("Broken samples in a file are silent, and the rest of it plays", "[audio][cache]")
+{
+    // A file of 32-bit floats can hold what isn't a number, or is infinite or absurdly loud.
+    juce::ScopedJuceInitialiser_GUI juce;
+    const TempFolder temp;
+    const auto file = temp.folder.getChildFile ("Damaged.wav");
+    constexpr int length = 9000;
+    juce::AudioBuffer<float> buffer (2, length);
+
+    for (int i = 0; i < length; ++i)
+        for (int c = 0; c < 2; ++c)
+            buffer.setSample (c, i, sine (440.0, 48000.0, i) * (i == 5000 ? 3.0f : 1.0f));   // (over full scale is fine)
+
+    buffer.setSample (0, 1000, std::numeric_limits<float>::quiet_NaN());
+    buffer.setSample (1, 2000, std::numeric_limits<float>::infinity());
+    buffer.setSample (0, 3000, -std::numeric_limits<float>::infinity());
+    buffer.setSample (1, 4000, 1.0e30f);
+
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (32)
+                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        REQUIRE (writer != nullptr);
+        writer->writeFromAudioSampleBuffer (buffer, 0, length);
+    }
+
+    AudioFileCache cache;
+    cache.setTargetSampleRate (48000.0);
+    cache.getAudio (file);
+    cache.waitUntilIdle();
+    const auto audio = cache.getAudio (file);
+    REQUIRE (audio != nullptr);
+    REQUIRE (audio->samples.getNumSamples() == length);
+    int wrong = 0;
+
+    for (int i = 0; i < length; ++i)
+        for (int c = 0; c < 2; ++c)
+        {
+            const auto broken = i == (c == 0 ? 1000 : 2000) || i == (c == 0 ? 3000 : 4000);
+            wrong += audio->samples.getSample (c, i) != (broken ? 0.0f : buffer.getSample (c, i)) ? 1 : 0;
+        }
+
+    CHECK (wrong == 0);
+
+    const auto peaks = cache.getPeaks (file);
+    REQUIRE (peaks != nullptr);
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto [low, high] = peaks->range (c, 0, length);
+        CHECK (low >= -1.5f);
+        CHECK (high <= 1.5f);
+    }
 }
 
 TEST_CASE ("Missing or unreadable files are reported, not crashed on", "[audio][cache]")
