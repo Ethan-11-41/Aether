@@ -57,6 +57,10 @@ namespace recording
         less than the minimum clip length, or nothing inside the punch range. */
     std::optional<Placement> place (const Facts& facts, double sampleRate);
 
+    /** How early a note may be played and still belong to where a recording (or the loop's next
+        pass) starts: people play a little ahead of the beat. */
+    constexpr double earlySeconds = 0.1;
+
     /** Where recorded MIDI goes. */
     struct MidiPlacement
     {
@@ -67,7 +71,9 @@ namespace recording
     /** Places recorded notes, whose `start` and `length` count samples from the start of the
         recording (as an audio file's would). `facts.latencySamples` is MIDI's latency (how late
         you heard what you played along to). With the loop on, every pass goes into the same
-        clip (overdub). Nothing if no notes landed inside the clip's range. */
+        clip (overdub). A note played a little before the clip's start (`earlySeconds`; its `start`
+        may be negative) starts with it, and so does one held since before that goes on for a while.
+        Nothing if no notes landed inside the clip's range. */
     std::optional<MidiPlacement> placeMidi (const Facts& facts, const std::vector<NoteData>& notes, double sampleRate);
 
     /** A track's input as text, e.g. "Input 1", "Inputs 1+2" or "No input". */

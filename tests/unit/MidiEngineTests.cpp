@@ -4,6 +4,7 @@
 // sustain pedal), and no notes left hanging when playback stops or loops.
 
 #include <cmath>
+#include <map>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -254,6 +255,42 @@ TEST_CASE ("All notes can be released, however they were started", "[midi][engin
     CHECK (Fixture::loudest (f.render (24000), 19200, 24000) < 1.0e-4f);
 }
 
+TEST_CASE ("A keyboard's \"all notes off\" doesn't lift the pedal", "[midi][engine][live]")
+{
+    Fixture f;
+    edit::setInstrumentPreset (f.project, f.keys, "Organ");
+    f.update (f.keys);
+    using Message = juce::MidiMessage;
+
+    f.engine.sendLiveMidi (Message::noteOn (1, 60, (juce::uint8) 100));
+    f.engine.sendLiveMidi (Message::controllerEvent (1, 64, 127));
+    f.engine.sendLiveMidi (Message::allNotesOff (1));   // (some send it whenever the last key comes up)
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) > 0.01f);
+
+    SECTION ("the pedal ends the note")
+    {
+        f.engine.sendLiveMidi (Message::controllerEvent (1, 64, 0));
+    }
+    SECTION ("the pedal ends the note, also when another track is played by then")
+    {
+        f.update();
+        f.engine.sendLiveMidi (Message::controllerEvent (1, 64, 0));
+    }
+    SECTION ("a keyboard that's gone (unplugged, or turned off) holds nothing any more")
+    {
+        f.engine.releaseLiveNotes();
+    }
+
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) < 1.0e-4f);
+
+    // The next note plays as usual, and stops when it's let go.
+    f.update (f.keys);
+    f.engine.sendLiveMidi (Message::noteOn (1, 62, (juce::uint8) 100));
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) > 0.01f);
+    f.engine.sendLiveMidi (Message::noteOff (1, 62));
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) < 1.0e-4f);
+}
+
 TEST_CASE ("Stopping playback doesn't leave notes hanging", "[midi][engine]")
 {
     Fixture f;
@@ -335,6 +372,59 @@ TEST_CASE ("Recorded MIDI lands where it was played, corrected for latency", "[m
     CHECK_FALSE (recording::placeMidi (f, {}, rate).has_value());
 }
 
+TEST_CASE ("A note played a little ahead of the start of a recording is kept", "[midi][recording]")
+{
+    using Notes = std::vector<NoteData>;
+    recording::Facts f;
+    auto place = [&f] (const Notes& notes)
+    {
+        const auto placed = recording::placeMidi (f, notes, rate);
+        return placed.has_value() ? placed->notes : Notes {};
+    };
+
+    // From the second second on; what you play along to is heard 10 ms (480 samples) late.
+    f.startSample = 48000;
+    f.lengthInSamples = 96000;
+    f.latencySamples = 480;
+
+    // 10 ms ahead of the click you hear, and 40 ms: at the start, ending where it was let go.
+    CHECK (place ({ { 60, 100, 0, 24000 } }) == Notes { { 60, 100, 0, 23520 } });
+    CHECK (place ({ { 60, 100, -1440, 24000 } }) == Notes { { 60, 100, 0, 22080 } });
+
+    // A drum pad, already let go by the start: kept as it was.
+    CHECK (place ({ { 38, 100, -960, 480 } }) == Notes { { 38, 100, 0, 480 } });
+
+    // Notes from the count-in that are over by the start (or nearly) aren't part of the recording;
+    // one that is held on sounds from its start.
+    CHECK (place ({ { 60, 100, -24000, 23000 } }).empty());
+    CHECK (place ({ { 60, 100, -24000, 28000 } }).empty());
+    CHECK (place ({ { 60, 100, -24000, 72480 } }) == Notes { { 60, 100, 0, 48000 } });
+
+    // Punched in: the same at the punch point.
+    f = {};
+    f.punch = true;
+    f.loopStart = 48000;
+    f.loopEnd = 96000;
+    f.lengthInSamples = 144000;
+    CHECK (place ({ { 60, 100, 47000, 12000 } }) == Notes { { 60, 100, 0, 11000 } });
+
+    // In a loop, played just ahead of the next pass and held into it: at that pass's start (also
+    // if only the delay correction takes it before the end). A short one stays where it was played.
+    f = {};
+    f.loopEnabled = true;
+    f.loopEnd = 96000;
+    f.lengthInSamples = 288000;
+    f.latencySamples = 480;
+    CHECK (place ({ { 60, 100, 95520, 24000 } }) == Notes { { 60, 100, 0, 23040 } });
+    CHECK (place ({ { 60, 100, 96240, 24000 } }) == Notes { { 60, 100, 0, 23760 } });
+    CHECK (place ({ { 60, 100, 96240, 200 } }) == Notes { { 60, 100, 95760, 200 } });
+
+    // Recording started in the middle of the loop, with a key held since long before: from there on.
+    f.startSample = 48000;
+    f.latencySamples = 0;
+    CHECK (place ({ { 60, 100, -480000, 504000 } }) == Notes { { 60, 100, 48000, 24000 } });
+}
+
 TEST_CASE ("Loop recording MIDI layers every pass into one clip", "[midi][recording][loop]")
 {
     recording::Facts f;
@@ -404,6 +494,161 @@ TEST_CASE ("Recording MIDI from a keyboard makes a MIDI clip", "[midi][recording
     // No audio files for a MIDI recording.
     CHECK (folder.getChildFile ("Audio").findChildFiles (juce::File::findFiles, false).isEmpty());
     folder.deleteRecursively();
+}
+
+TEST_CASE ("What's held when a recording starts is recorded from its start", "[midi][recording]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;   // the audio file cache needs JUCE's message thread
+    Fixture f;
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aether-midi-early-" + juce::Uuid().toString());
+    folder.createDirectory();
+    const ProjectLocation location (folder.getChildFile ("Song.aether"));
+
+    AudioFileCache cache;
+    TimelineSync sync (f.project, f.engine, cache, [location] { return location; });
+    Recorder recorder (f.project, f.engine, sync, [location] { return location; }, [] { return 0; }, [] { return 0; }, [] { return 0; });
+    edit::setArmed (f.project, { f.keys }, true);
+    sync.flush();
+
+    juce::StringArray clipIds;
+    recorder.onFinished = [&] (const juce::StringArray& ids) { clipIds = ids; };
+
+    std::vector<float> l (256), r (256);
+    float* outputs[] = { l.data(), r.data() };
+    using Message = juce::MidiMessage;
+
+    // Plays blocks of 256 samples, with each message at the start of its block.
+    auto play = [&] (int blocks, const std::multimap<int, Message>& messages)
+    {
+        for (int block = 0; block < blocks; ++block)
+        {
+            const auto [from, to] = messages.equal_range (block);
+            for (auto m = from; m != to; ++m)
+                f.engine.sendLiveMidi (m->second);
+
+            f.engine.process (nullptr, 0, outputs, 2, 256);
+            f.engine.collectGarbage();
+            recorder.poll();
+        }
+    };
+
+    auto finish = [&]
+    {
+        recorder.stop();
+        play (1, {});
+        REQUIRE (clipIds.size() == 1);
+        return clips::findClip (f.project, clipIds[0]);
+    };
+
+    // With a bar of count-in (375 blocks at 120 BPM): the pedal goes down during it, and a chord
+    // is played 53 ms before beat one. A note tried out earlier isn't part of the recording.
+    f.engine.setCountInBars (1);
+    REQUIRE (recorder.start().isEmpty());
+    play (600, { { 100, Message::noteOn (1, 72, (juce::uint8) 90) },
+                 { 110, Message::noteOff (1, 72) },
+                 { 300, Message::controllerEvent (1, 64, 127) },
+                 { 365, Message::noteOn (1, 60, (juce::uint8) 100) },
+                 { 365, Message::noteOn (1, 64, (juce::uint8) 80) },
+                 { 400, Message::noteOff (1, 60) },
+                 { 400, Message::noteOff (1, 64) },
+                 { 450, Message::controllerEvent (1, 64, 0) } });   // 0.4 s into the recording: 0.8 beats
+    auto clip = finish();
+    CHECK (clip.getStart() == 0);
+    CHECK (midi::audibleNotes (clip) == std::vector<NoteData> { { 60, 100, 0, 4 * q / 5 }, { 64, 80, 0, 4 * q / 5 } });
+
+    // A drum pad hit (and let go) just before beat one, and the pedal only after it: a short note.
+    f.engine.locate (0);
+    REQUIRE (recorder.start().isEmpty());
+    play (600, { { 360, Message::noteOn (1, 38, (juce::uint8) 110) },
+                 { 362, Message::noteOff (1, 38) },
+                 { 370, Message::controllerEvent (1, 64, 127) },
+                 { 500, Message::controllerEvent (1, 64, 0) } });
+    clip = finish();
+    REQUIRE (midi::audibleNotes (clip).size() == 1);
+    CHECK (midi::audibleNotes (clip)[0].start == 0);
+    CHECK (std::abs (midi::audibleNotes (clip)[0].length - 512 * q / 24000) <= 1);
+
+    // Starting to record while the song plays, with a chord already held.
+    f.engine.setCountInBars (0);
+    f.engine.locate (0);
+    f.engine.play();
+    play (100, { { 0, Message::noteOn (1, 67, (juce::uint8) 70) } });
+    REQUIRE (recorder.start().isEmpty());
+    play (100, { { 75, Message::noteOff (1, 67) } });
+    clip = finish();
+    const auto notes = midi::audibleNotes (clip);
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0].pitch == 67);
+    CHECK (notes[0].start == 0);
+    CHECK (notes[0].length == 4 * q / 5);
+
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("What was silenced or unplugged doesn't come back in the next recording", "[midi][recording]")
+{
+    using Message = juce::MidiMessage;
+
+    auto recordAWhile = [] (Fixture& f, midi::NoteCollector& collector)
+    {
+        auto timeline = buildTimelineSnapshot (f.project, rate, {}, &f.resources, f.keys);
+        timeline->recordRing = std::make_shared<RecordingRing> (std::vector<int> {}, 1024);
+        f.engine.setTimeline (std::move (timeline));
+        f.engine.record();
+        f.render (256 * 100);
+
+        for (RecordedMidiMessage m; f.engine.takeRecordedMidi (m);)
+            collector.add (m.index, Message (m.data, m.size));
+    };
+
+    auto hold = [] (Fixture& f)
+    {
+        f.engine.sendLiveMidi (Message::noteOn (1, 60, (juce::uint8) 100));
+        f.engine.sendLiveMidi (Message::controllerEvent (1, 64, 127));
+        f.render (48128);
+    };
+
+    midi::NoteCollector collector;
+    Fixture f;
+    f.update (f.keys);
+    hold (f);
+
+    SECTION ("held on: recorded")
+    {
+        recordAWhile (f, collector);
+        CHECK (collector.finish (25600).size() == 1);
+    }
+    SECTION ("ended by Stop")
+    {
+        f.engine.releaseAllNotes();
+        recordAWhile (f, collector);
+        CHECK (collector.finish (25600).empty());
+    }
+    SECTION ("the keyboard was unplugged")
+    {
+        f.engine.releaseLiveNotes();
+        f.render (256);
+        recordAWhile (f, collector);
+        CHECK (collector.finish (25600).empty());
+    }
+    SECTION ("the keyboard is unplugged while recording: its notes end there")
+    {
+        recordAWhile (f, collector);
+        f.engine.releaseLiveNotes();
+        f.render (256);
+        f.engine.sendLiveMidi (Message::noteOn (1, 64, (juce::uint8) 80));
+        f.render (2560);
+        f.engine.sendLiveMidi (Message::noteOff (1, 64));
+        f.render (2560);
+
+        for (RecordedMidiMessage m; f.engine.takeRecordedMidi (m);)
+            collector.add (m.index, Message (m.data, m.size));
+
+        const auto notes = collector.finish (48000);
+        REQUIRE (notes.size() == 2);
+        CHECK (notes[0] == NoteData { 60, 100, -48128, 48128 + 25600 });
+        CHECK (notes[1] == NoteData { 64, 80, 25856, 2560 });   // the pedal isn't down any more
+    }
 }
 
 TEST_CASE ("The keyboard touch setting changes keyboard notes as heard and as recorded", "[midi][recording][keyboard]")

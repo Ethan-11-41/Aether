@@ -156,8 +156,9 @@ namespace
                 }
 
                 case NoteEvent::Type::noteOff:
+                case NoteEvent::Type::keysUp:
                     for (auto& v : voices)
-                        if (v.active && ! v.fromClip && v.pitch == e.pitch && v.keyDown)
+                        if (v.active && ! v.fromClip && v.keyDown && (v.pitch == e.pitch || e.type == NoteEvent::Type::keysUp))
                         {
                             v.keyDown = false;
 

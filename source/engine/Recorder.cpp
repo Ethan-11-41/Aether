@@ -113,7 +113,7 @@ struct Recorder::Session
     std::vector<RecordedMidiMessage> midi;   // everything played while recording
     int midiLatency = 0;
     double sampleRate = 48000.0;
-    std::uint32_t completedAtStart = 0;
+    std::uint32_t completedAtStart = 0, interruptionsAtStart = 0;
     bool stopRequested = false;
     int quietPolls = 0;               // polls in a row where it looked as if recording never started
 };
@@ -168,7 +168,7 @@ juce::String Recorder::start()
 
     const auto rate = engine.getCurrentSampleRate();
 
-    if (rate <= 0.0)
+    if (rate <= 0.0 || engine.hasDeviceStopped())
         return "There's no sound card running, so nothing can be recorded. Choose one in Settings > Audio settings.";
 
     const auto where = location();
@@ -184,6 +184,10 @@ juce::String Recorder::start()
     // Which sound-card inputs to record, and which of them go into each track's file.
     std::set<int> wanted;
     juce::StringArray problems;
+
+    if (! armed.isEmpty() && inputs <= 0)
+        return "No microphone (or other input) is switched on, so there's nothing to record from. If yours was unplugged, "
+               "plug it in again; otherwise choose one in Settings > Audio settings.";
 
     for (const auto& id : armed)
     {
@@ -272,6 +276,7 @@ juce::String Recorder::start()
 
     newSession->ring = std::make_shared<RecordingRing> (channels, (int) std::lround (ringSeconds * rate));
     newSession->completedAtStart = engine.getRecordingStatus().completed;
+    newSession->interruptionsAtStart = engine.getRecordingStatus().interruptions;
     newSession->writer = std::make_unique<Writer> (*newSession->ring, newSession->files);
     newSession->writer->startThread();
 
@@ -335,11 +340,18 @@ void Recorder::poll()
     // Stopped before recording began (e.g. during the count-in): nothing to keep. Checked twice
     // in a row, to be sure the audio thread has caught up.
     const auto neverStarted = ! status.recording && ! transport.playing && ! transport.countingIn;
+    const auto interrupted = status.interruptions != session->interruptionsAtStart;
 
-    if (neverStarted && session->stopRequested)
+    if (neverStarted && (session->stopRequested || interrupted))
     {
         if (++session->quietPolls >= 2)
+        {
             abandon (true);
+
+            if (interrupted)
+                reportProblem ("The microphone or sound card stopped before the recording began (was it unplugged, or were "
+                               "its settings changed?), so nothing was recorded.");
+        }
 
         return;
     }
@@ -361,6 +373,7 @@ void Recorder::finish (const RecordingStatus& status)
 {
     stopTimer();
     const auto rate = session->sampleRate;
+    const auto interrupted = status.interruptions != session->interruptionsAtStart;
 
     // Write the last of the sound and close the files.
     session->writer->stopThread (5000);
@@ -446,6 +459,11 @@ void Recorder::finish (const RecordingStatus& status)
         reportProblem ("The computer couldn't save the recording fast enough, so about "
                        + juce::String (juce::roundToInt (1000.0 * (double) dropped / rate))
                        + " ms of it is silent. Closing other programs may help.");
+
+    if (interrupted)
+        reportProblem ("The microphone or sound card stopped (was it unplugged, or were its settings changed?), so the recording "
+                       "ended there. " + juce::String (clipIds.isEmpty() ? "Nothing was recorded until then."
+                                                                         : "What was recorded until then is kept."));
 
     if (onFinished)
         onFinished (clipIds);

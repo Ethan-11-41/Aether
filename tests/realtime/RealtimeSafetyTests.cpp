@@ -342,9 +342,11 @@ TEST_CASE ("MIDI playback, the synth, live MIDI and MIDI recording are real-time
         if (block % 80 == 30) select (other);
         if (block % 80 == 70) select (pad);
         if (block % 90 == 80) engine.releaseAllNotes();
+        if (block % 90 == 30) engine.sendLiveMidi (juce::MidiMessage::allNotesOff (1));
+        if (block % 90 == 60) engine.releaseLiveNotes();
 
         if (block == 200) engine.stop();
-        if (block == 250) { engine.locate (0); engine.play(); }
+        if (block == 250) { engine.locate (0); engine.record(); }   // with keys already held
         if (block % 50 == 0)
             while (engine.takeRecordedMidi (drained)) {}
 

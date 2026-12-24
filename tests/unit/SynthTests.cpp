@@ -389,3 +389,30 @@ TEST_CASE ("More notes than voices: the oldest are taken, nothing breaks", "[syn
     CHECK (f.instrument->getNumSounding() <= 24);
     CHECK (std::all_of (out.begin(), out.end(), [] (float x) { return std::isfinite (x); }));
 }
+
+TEST_CASE ("\"All notes off\" lets go of the Synth's keys but not its pedal", "[synth]")
+{
+    // Some keyboards send it every time the last key comes up.
+    NoteEvent pedalDown, pedalUp, keysUp;
+    pedalDown.type = pedalUp.type = NoteEvent::Type::sustain;
+    pedalDown.value = 1.0f;
+    keysUp.type = NoteEvent::Type::keysUp;
+
+    for (const int mode : { (int) sy::poly, (int) sy::mono, (int) sy::legato })
+    {
+        INFO ("voice mode " << mode);
+        Fixture f;
+        f.set (sy::release, 10.0f);
+        f.set (sy::voiceMode, (float) mode);
+
+        f.run (4800, { Fixture::on (60), Fixture::on (64), pedalDown });
+        CHECK (Fixture::peak (f.run (24000, { keysUp }), 19200, 24000) > 0.05f);
+        CHECK (Fixture::peak (f.run (24000, { pedalUp }), 19200, 24000) < 1.0e-4f);
+
+        // Without the pedal the notes end, and the next one plays as usual.
+        f.run (4800, { Fixture::on (60), Fixture::on (64) });
+        CHECK (Fixture::peak (f.run (24000, { keysUp }), 19200, 24000) < 1.0e-4f);
+        CHECK (Fixture::peak (f.run (24000, { Fixture::on (67) }), 19200, 24000) > 0.05f);
+        CHECK (Fixture::peak (f.run (24000, { Fixture::off (67) }), 19200, 24000) < 1.0e-4f);
+    }
+}

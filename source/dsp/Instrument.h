@@ -24,8 +24,9 @@ struct NoteEvent
         sustain,           // value: 1 = pedal down, 0 = up
         pitchBend,         // value: -1 .. +1 (two semitones each way)
         stopClipNotes,     // playback stopped or jumped: release the notes clips started
-        allNotesOff,       // release everything
-        modWheel           // value: 0 .. 1 (MIDI controller 1)
+        allNotesOff,       // release everything, the pedal too
+        modWheel,          // value: 0 .. 1 (MIDI controller 1)
+        keysUp             // every key played live is let go (the pedal, if it's down, still holds them)
     };
 
     Type type = Type::noteOn;

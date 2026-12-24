@@ -25,6 +25,7 @@ namespace aether
     - stop(): stops the transport. When the engine confirms the recording has ended, the last
       sound is written, the files are closed, and the clips are added (all tracks in one undo
       step), corrected for latency, with punch and loop takes applied (see model/Recording.h).
+    - If the sound card stops (it was unplugged, say), the recording ends there, and is kept.
 
     Use from the UI thread. It checks on the engine 20 times a second (or when poll() is called).
 */

@@ -303,3 +303,17 @@ TEST_CASE ("A part can loop on its own (the drum editor's Space) without changin
 
     CHECK (project.getState().toXmlString() == before);
 }
+
+TEST_CASE ("Letting go of the keys doesn't cut a drum's sound", "[drums]")
+{
+    // Some keyboards send "all notes off" every time the last key comes up.
+    KitFixture f;
+    dsp::NoteEvent keysUp;
+    keysUp.type = dsp::NoteEvent::Type::keysUp;
+    f.run (480, { KitFixture::hit (36) });
+    const auto after = f.run (12000, { keysUp }).first;
+    CHECK (std::abs (after.back() - 0.5f) < 1.0e-5f);
+
+    keysUp.type = dsp::NoteEvent::Type::allNotesOff;   // everything stops
+    CHECK (std::abs (f.run (12000, { keysUp }).first.back()) < 1.0e-5f);
+}

@@ -164,12 +164,12 @@ void NoteCollector::noteOn (std::int64_t time, int pitch, int velocity)
     }
 
     end (time, pitch);   // the same key again: the previous one stops here
-    held[(size_t) pitch] = { time, juce::jlimit (1, 127, velocity), false };
+    held[(size_t) pitch] = { time, juce::jlimit (1, 127, velocity), true, false };
 }
 
 void NoteCollector::noteOff (std::int64_t time, int pitch)
 {
-    if (! juce::isPositiveAndBelow (pitch, 128) || held[(size_t) pitch].start < 0)
+    if (! juce::isPositiveAndBelow (pitch, 128) || ! held[(size_t) pitch].sounding)
         return;
 
     if (pedal)
@@ -182,7 +182,7 @@ void NoteCollector::sustain (std::int64_t time, bool down)
 {
     if (pedal && ! down)
         for (int p = 0; p < 128; ++p)
-            if (held[(size_t) p].start >= 0 && held[(size_t) p].released)
+            if (held[(size_t) p].sounding && held[(size_t) p].released)
                 end (time, p);
 
     pedal = down;
@@ -192,7 +192,7 @@ void NoteCollector::end (std::int64_t time, int pitch)
 {
     auto& h = held[(size_t) pitch];
 
-    if (h.start < 0)
+    if (! h.sounding)
         return;
 
     notes.push_back ({ pitch, h.velocity, (Tick) h.start, (Tick) std::max<std::int64_t> (1, time - h.start) });
@@ -226,9 +226,15 @@ void NoteCollector::add (std::int64_t time, const juce::MidiMessage& message)
         sustain (time, true);
     else if (message.isSustainPedalOff())
         sustain (time, false);
-    else if (message.isAllNotesOff() || message.isAllSoundOff())
+    else if (message.isAllNotesOff())   // every key is let go (the pedal still holds them)
+        for (int p = 0; p < 128; ++p)
+            noteOff (time, p);
+    else if (message.isAllSoundOff())
+    {
+        pedal = false;
         for (int p = 0; p < 128; ++p)
             end (time, p);
+    }
 }
 
 } // namespace midi

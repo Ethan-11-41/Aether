@@ -89,6 +89,8 @@ public:
         devices->setDriverErrorSource ([log = appLog.get()] { return log->getRecentDriverError(); });
         devices->addAudioCallback (engine.get());
         devices->addMidiCallback (engine.get());
+        devices->onMidiInputLost = [this] { engine->releaseLiveNotes(); };
+        devices->isRecording = [this] { return engine->getRecordingStatus().recording || engine->getTransportStatus().countingIn; };
         engine->setKeyboardTouch (devices->getKeyboardTouch());
         juce::Logger::writeToLog ("MIDI inputs: " + (devices->getEnabledMidiInputNames().isEmpty()
                                                         ? juce::String ("none")

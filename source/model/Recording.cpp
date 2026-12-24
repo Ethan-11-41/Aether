@@ -124,16 +124,53 @@ std::optional<MidiPlacement> placeMidi (const Facts& f, const std::vector<NoteDa
     if (result.duration < minimumLength)
         return std::nullopt;
 
+    const auto early = (std::int64_t) std::llround (sampleRate * earlySeconds);
+    const auto aWhile = (std::int64_t) std::llround (sampleRate * 0.25);
+
     for (const auto& n : notes)
     {
-        // Played in time with what was heard `latency` samples earlier.
-        const auto at = position (n.start) - f.latencySamples;
+        // Played in time with what was heard `latency` samples earlier. A note held since well
+        // before the recording sounds from its start, if it went on for a while.
+        auto index = n.start - f.latencySamples;
+        auto length = n.length;
 
-        if (at < result.timelineStart || at >= to)
+        if (index < -early)
+        {
+            length += index;
+            index = 0;
+
+            if (length < aWhile)
+                continue;
+        }
+
+        auto at = position (index);
+        auto end = at + length;
+
+        // In a loop: played just ahead of the next pass (most of it sounded there).
+        if (wentRound && at < to && to - at <= early && end - to > to - at)
+        {
+            at -= loopLength;
+            end -= loopLength;
+        }
+
+        if (at < result.timelineStart)
+        {
+            const auto before = result.timelineStart - at;
+            const auto after = end - result.timelineStart;
+
+            if (before > early && after < aWhile)
+                continue;
+
+            // It ends when it was let go (but a short one, such as a drum hit, isn't cut).
+            at = result.timelineStart;
+            end = at + std::max (after, std::min<std::int64_t> (length, early / 2));
+        }
+
+        if (at >= to)
             continue;
 
         result.notes.push_back ({ n.pitch, n.velocity, (Tick) (at - result.timelineStart),
-                                  (Tick) std::max<std::int64_t> (1, std::min<std::int64_t> (n.length, to - at)) });
+                                  (Tick) std::max<std::int64_t> (1, std::min (end, to) - at) });
     }
 
     if (result.notes.empty())

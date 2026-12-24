@@ -15,6 +15,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Sample rate and buffer size choice, remembered between runs | ✅ | |
 | Latency display (buffer, input, output, round trip) | ✅ | Driver figures, plus the measured round trip (since 0.6.0). |
 | Going back to the last working setting when a device fails to open | ✅ | Added in 0.1.1. Since 0.9.0 only Aether's own explanation appears (JUCE's error pop-up was part of its standard panel). |
+| Microphones, headphones and sound cards that are unplugged and come back (0.18.1) | 🟡 | Aether carries on with what's left, goes back to them by itself, and ends (and keeps) a recording if its microphone goes. Tested with pretend devices that behave like Windows' real ones; checked by hand with a real one (see the M17 checklist). ASIO drivers don't say when a device comes back: choose it again in the Audio settings. |
 | Exclusive Mode with a built-in microphone | 🟡 | Fails on the first test PC. Since 0.2.2 the message shows the exact Windows error, to find out why. Use "Windows Audio" meanwhile. |
 | Log file (Help > Open log folder) | ✅ | Added in 0.2.2. |
 | Aether's own beginner-friendly device settings panel | ✅ | Since 0.9.0 (M8). |
@@ -100,7 +101,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 |---|---|---|
 | Record armed audio tracks, several at once, each from its own input | ✅ | |
 | 24-bit WAV files in the project's Audio folder, saved every second while recording | ✅ | Always at the sound card's sample rate. |
-| Count-in before recording; recording from the middle of playback | ✅ | |
+| Count-in before recording; recording from the middle of playback | ✅ | Audio is recorded from the exact start on: if you strum a little early after the count-in, the very beginning of that strum is missing. (MIDI keeps an early note, since 0.18.1.) |
 | Automatic latency compensation | ✅ | Uses the measured round trip if measured, otherwise the driver's figure. |
 | Latency measurement (Audio settings) | ✅ | Tested against a simulated cable, to the sample. With laptop speakers and a microphone, the distance between them adds about 1 ms per 34 cm. |
 | Input monitoring (I) | ✅ | Through the track's effects and fader. Adds the round-trip delay you'd expect; there's no "direct monitoring" switch for interfaces that have it. |
@@ -118,11 +119,12 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 |---|---|---|
 | Starter synth with six presets and its own settings | ✅ | Kept for projects made before 0.11 (the Synth replaces it for new tracks). |
 | MIDI keyboards over USB, switched on automatically (also when plugged in later) | ✅ | Bluetooth MIDI isn't supported yet (Windows needs a different system for it): use USB. |
+| A keyboard that's turned off and on again, or unplugged, reconnects by itself (0.18.1) | 🟡 | Tested with pretend keyboards that behave like the real ones; with a real one it's checked by hand (see the M17 checklist). If one ever stays silent, untick it and tick it again in the Audio settings. |
 | Playing through the selected / armed / "play through" MIDI track | ✅ | |
 | Sustain pedal and pitch bend | ✅ | The mod wheel works in the Synth (0.11.0). Other controllers (expression) are ignored for now. |
 | On-screen keyboard, computer-keyboard playing | ✅ | |
 | MIDI light in the toolbar | ✅ | |
-| Recording MIDI (count-in, punch, loop overdub, latency correction) | ✅ | The sustain pedal is recorded as longer notes, not as pedal movements. |
+| Recording MIDI (count-in, punch, loop overdub, latency correction) | ✅ | The sustain pedal is recorded as longer notes, not as pedal movements. A first note played up to 0.1 s early is kept, at the start (0.18.1). |
 | MIDI clips: shown with notes; move, trim, split, duplicate, delete, rename | ✅ | No note editing yet: the piano roll is M9. Notes that start before a clip's left edge don't play (as in most DAWs). |
 | MIDI file import (.mid) | 🟡 | Notes only (with the sustain pedal as note lengths). A new project takes the file's tempo; otherwise Aether asks (0.8.0). Tempo changes, time signatures and other controllers in the file are ignored. MIDI export is M22. |
 | Choosing which MIDI keyboard plays which track | ⬜ | Every keyboard plays the selected/armed tracks. Per-track MIDI inputs come later. |
@@ -145,7 +147,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Feature | Status | Notes |
 |---|---|---|
 | Aether's own audio settings: driver, devices, sample rate, buffer size (with ms), inputs, output pair | ✅ | Tested automatically with a simulated sound card; real devices are checked by hand (see the M8 checklist). The ASIO "Open the driver's settings" button is untested without an ASIO interface. |
-| MIDI keyboards in the settings, with an activity light | ✅ | Your Kawai is still untested (waiting for the USB cable). |
+| MIDI keyboards in the settings, with an activity light | ✅ | Works with your Kawai. Says so when a keyboard can't be connected to, e.g. because another program is using it (0.18.1). |
 | Copy / cut / paste clips, box selection, Esc to deselect | ✅ | |
 | Drag and drop: onto a track header, anywhere for new tracks, on the start screen for a new project, `.aether` files to open | ✅ | |
 | Help > Keyboard shortcuts (F1), with search | ✅ | Changing shortcuts comes with the shortcut editor (M27). |

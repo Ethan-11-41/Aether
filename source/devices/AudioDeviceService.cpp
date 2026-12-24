@@ -4,7 +4,9 @@
 #include "DriverErrors.h"
 #include "MidiKeyboards.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace aether
 {
@@ -29,11 +31,22 @@ AudioDeviceService::AudioDeviceService (juce::PropertySet& settingsToUse, Device
     if (deviceManager.getCurrentAudioDevice() != nullptr)
         lastWorking = WorkingConfig { deviceManager.getCurrentAudioDeviceType(), deviceManager.getAudioDeviceSetup() };
 
+    // Something chosen last time isn't plugged in (yet): it stays chosen (see followPluggedInDevices).
+    if (savedState != nullptr)
+        if (const auto saved = fromXml (*savedState); ! isPluggedIn (saved.typeName, saved.setup.outputDeviceName, false)
+                                                      || ! isPluggedIn (saved.typeName, saved.setup.inputDeviceName, true))
+            unplugged = saved;
+
     // MIDI: everything on, now and whenever something is plugged in.
-    refreshMidiInputs();
+    setMidiPorts ({ [] { return juce::MidiInput::getAvailableDevices(); },
+                    [this] (const juce::String& identifier) { return deviceManager.isMidiInputDeviceEnabled (identifier); },
+                    [this] (const juce::String& identifier, bool open) { deviceManager.setMidiInputDeviceEnabled (identifier, open); } });
     midiDevicesChanged = juce::MidiDeviceListConnection::make ([this] { refreshMidiInputs(); });
 
     deviceManager.addChangeListener (this);
+
+    if (unplugged.has_value())
+        handleDeviceChange();   // use the part of it that is there
 }
 
 AudioDeviceService::~AudioDeviceService()
@@ -68,44 +81,120 @@ void AudioDeviceService::removeMidiCallback (juce::MidiInputCallback* callback)
     deviceManager.removeMidiInputDeviceCallback ({}, callback);
 }
 
-void AudioDeviceService::refreshMidiInputs()
+void AudioDeviceService::setMidiPorts (MidiPorts ports)
 {
-    const auto switchedOff = juce::StringArray::fromLines (settings.getValue (midiOffKey));
-    const juce::ScopedValueSetter<bool> refreshing (refreshingMidi, true);
-
-    for (const auto& device : juce::MidiInput::getAvailableDevices())
-        if (! switchedOff.contains (device.name) && ! deviceManager.isMidiInputDeviceEnabled (device.identifier))
-        {
-            deviceManager.setMidiInputDeviceEnabled (device.identifier, true);
-            juce::Logger::writeToLog ("MIDI input switched on: " + midikeyboards::displayName (device.name, device.identifier)
-                                      + " (Windows calls it \"" + device.name + "\", at " + device.identifier + ")");
-        }
+    midi = std::move (ports);
+    openMidiInputs.clear();
+    refreshMidiInputs();
 }
 
-void AudioDeviceService::rememberMidiChoices()
+juce::StringArray AudioDeviceService::getSwitchedOffMidiInputs() const
 {
-    // The user switched MIDI inputs on or off in the settings: remember the ones that are off.
-    auto switchedOff = juce::StringArray::fromLines (settings.getValue (midiOffKey));
+    auto names = juce::StringArray::fromLines (settings.getValue (midiOffKey));
+    names.removeEmptyStrings();
+    return names;
+}
 
-    for (const auto& device : juce::MidiInput::getAvailableDevices())
+void AudioDeviceService::refreshMidiInputs()
+{
+    constexpr int numRetries = 5;
+    midiRetriesLeft = connectMidiInputs() ? 0 : numRetries;
+
+    if (midiRetriesLeft > 0)
+        midiRetry.startTimer (midiRetryMilliseconds);
+    else
+        midiRetry.stopTimer();
+}
+
+void AudioDeviceService::retryMidiInputs()
+{
+    if (connectMidiInputs() || --midiRetriesLeft <= 0)
+        midiRetry.stopTimer();
+}
+
+bool AudioDeviceService::connectMidiInputs()
+{
+    const auto available = midi.available();
+    const auto switchedOff = getSwitchedOffMidiInputs();
+    const auto before = std::exchange (openMidiInputs, {});
+    bool allOpened = true;
+
+    // Gone (unplugged, or the keyboard was turned off). JUCE keeps the dead connection as if it
+    // were open, and then wouldn't open the input again when it comes back.
+    for (const auto& identifier : before)
+        if (std::none_of (available.begin(), available.end(), [&] (const auto& d) { return d.identifier == identifier; }))
+        {
+            midi.setOpen (identifier, false);
+            juce::Logger::writeToLog ("MIDI input gone: " + identifier);
+        }
+
+    for (const auto& device : available)
     {
-        if (deviceManager.isMidiInputDeviceEnabled (device.identifier))
-            switchedOff.removeString (device.name);
-        else
-            switchedOff.addIfNotAlreadyThere (device.name);
+        const auto wanted = ! switchedOff.contains (device.name);
+        const auto wasOpen = midi.isOpen (device.identifier);
+
+        if (wasOpen != wanted)
+            midi.setOpen (device.identifier, wanted);
+
+        const auto isOpen = midi.isOpen (device.identifier);
+
+        if (isOpen)
+            openMidiInputs.add (device.identifier);
+        else if (wanted)
+            allOpened = false;
+
+        if (isOpen != wasOpen || isOpen != wanted)
+            juce::Logger::writeToLog (juce::String (isOpen ? "MIDI input switched on: "
+                                                           : wanted ? "MIDI input couldn't be opened (is another program using it?): "
+                                                                    : "MIDI input switched off: ")
+                                      + midikeyboards::displayName (device.name, device.identifier)
+                                      + " (Windows calls it \"" + device.name + "\", at " + device.identifier + ")");
     }
 
-    switchedOff.removeEmptyStrings();
+    const auto lost = std::any_of (before.begin(), before.end(), [this] (const auto& id) { return ! openMidiInputs.contains (id); });
+
+    if (lost && onMidiInputLost)
+        onMidiInputLost();
+
+    return allOpened;
+}
+
+std::vector<AudioDeviceService::MidiInputInfo> AudioDeviceService::getMidiInputs() const
+{
+    const auto switchedOff = getSwitchedOffMidiInputs();
+    std::vector<MidiInputInfo> inputs;
+
+    for (const auto& device : midi.available())
+        inputs.push_back ({ device.identifier, midikeyboards::displayName (device.name, device.identifier),
+                            midi.isOpen (device.identifier), switchedOff.contains (device.name) });
+
+    return inputs;
+}
+
+void AudioDeviceService::switchMidiInput (const juce::String& identifier, bool on)
+{
+    auto switchedOff = getSwitchedOffMidiInputs();
+
+    for (const auto& device : midi.available())
+        if (device.identifier == identifier)
+        {
+            if (on)
+                switchedOff.removeString (device.name);
+            else
+                switchedOff.addIfNotAlreadyThere (device.name);
+        }
+
     settings.setValue (midiOffKey, switchedOff.joinIntoString ("\n"));
+    refreshMidiInputs();
 }
 
 juce::StringArray AudioDeviceService::getEnabledMidiInputNames() const
 {
     juce::StringArray names;
 
-    for (const auto& device : juce::MidiInput::getAvailableDevices())
-        if (deviceManager.isMidiInputDeviceEnabled (device.identifier))
-            names.add (midikeyboards::displayName (device.name, device.identifier));
+    for (const auto& input : getMidiInputs())
+        if (input.on)
+            names.add (input.name);
 
     return names;
 }
@@ -193,20 +282,268 @@ juce::String AudioDeviceService::describeCurrentDevice() const
 
 void AudioDeviceService::saveState()
 {
-    if (auto state = deviceManager.createStateXml())
+    // While something is unplugged, what was chosen stays remembered, not what's used meanwhile.
+    if (auto state = unplugged.has_value() ? toXml (*unplugged) : deviceManager.createStateXml())
         settings.setValue (settingsKey, state.get());
+}
+
+std::unique_ptr<juce::XmlElement> AudioDeviceService::toXml (const WorkingConfig& config)
+{
+    // As JUCE writes it (AudioDeviceManager::createStateXml), which reads it at start-up.
+    auto xml = std::make_unique<juce::XmlElement> ("DEVICESETUP");
+    xml->setAttribute ("deviceType", config.typeName);
+    xml->setAttribute ("audioOutputDeviceName", config.setup.outputDeviceName);
+    xml->setAttribute ("audioInputDeviceName", config.setup.inputDeviceName);
+    xml->setAttribute ("audioDeviceRate", config.setup.sampleRate);
+    xml->setAttribute ("audioDeviceBufferSize", config.setup.bufferSize);
+
+    if (! config.setup.useDefaultInputChannels)
+        xml->setAttribute ("audioDeviceInChans", config.setup.inputChannels.toString (2));
+
+    if (! config.setup.useDefaultOutputChannels)
+        xml->setAttribute ("audioDeviceOutChans", config.setup.outputChannels.toString (2));
+
+    return xml;
+}
+
+AudioDeviceService::WorkingConfig AudioDeviceService::fromXml (const juce::XmlElement& xml)
+{
+    WorkingConfig config;
+    config.typeName = xml.getStringAttribute ("deviceType");
+    config.setup.outputDeviceName = xml.getStringAttribute ("audioOutputDeviceName");
+    config.setup.inputDeviceName = xml.getStringAttribute ("audioInputDeviceName");
+    config.setup.sampleRate = xml.getDoubleAttribute ("audioDeviceRate");
+    config.setup.bufferSize = xml.getIntAttribute ("audioDeviceBufferSize");
+    config.setup.useDefaultInputChannels = ! xml.hasAttribute ("audioDeviceInChans");
+    config.setup.useDefaultOutputChannels = ! xml.hasAttribute ("audioDeviceOutChans");
+    config.setup.inputChannels.parseString (xml.getStringAttribute ("audioDeviceInChans", "11"), 2);
+    config.setup.outputChannels.parseString (xml.getStringAttribute ("audioDeviceOutChans", "11"), 2);
+    return config;
 }
 
 void AudioDeviceService::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    if (! refreshingMidi)
-        rememberMidiChoices();
-
     handleDeviceChange();
+}
+
+bool AudioDeviceService::isPluggedIn (const juce::String& typeName, const juce::String& deviceName, bool isInput) const
+{
+    if (deviceName.isEmpty())
+        return true;   // none was chosen, so nothing is missing
+
+    if (auto* type = deviceManager.getCurrentDeviceTypeObject(); type != nullptr && type->getTypeName() == typeName)
+        return type->getDeviceNames (isInput).contains (deviceName);
+
+    return false;
+}
+
+/** Microphones, headphones and sound cards come and go: unplugged, switched off, or not there yet
+    when Aether starts. JUCE only does something about it when it's the speakers that go (it opens the
+    default devices instead). A microphone that goes stays dead, also after it's plugged in again,
+    and nothing that was chosen is ever gone back to.
+
+    So here: what should be open is what was chosen, or as much of it as is plugged in. If the
+    speakers are gone, others are used meanwhile. If the microphone is gone, there is none: another
+    one, that nobody chose, might howl through the speakers.
+
+    Returns true if there's nothing more to do now: something else was opened (which calls
+    handleDeviceChange() again), or there's nothing to open yet. */
+bool AudioDeviceService::followPluggedInDevices()
+{
+    const auto chosen = unplugged.has_value() ? unplugged : lastWorking;
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+
+    if (! chosen.has_value() || type == nullptr || type->getTypeName() != chosen->typeName)
+        return false;
+
+    const auto hasOutput = isPluggedIn (chosen->typeName, chosen->setup.outputDeviceName, false);
+    const auto hasInput = isPluggedIn (chosen->typeName, chosen->setup.inputDeviceName, true);
+    const auto hasAll = hasOutput && hasInput;
+    const auto current = deviceManager.getAudioDeviceSetup();
+    auto* device = deviceManager.getCurrentAudioDevice();
+
+    // A device can also close by itself: Windows ends its connection when it's unplugged, even if
+    // it's plugged in again too quickly for that to be noticed.
+    const auto closed = device != nullptr && ! device->isOpen()
+                        && ! (current.inputChannels.isZero() && current.outputChannels.isZero());
+
+    if (hasAll && ! unplugged.has_value() && ! closed && ! reopening)
+        return false;   // nothing is missing (if something else is open now, the user has just chosen it)
+
+    auto wanted = chosen->setup;
+
+    if (! hasOutput)
+    {
+        const auto outputs = type->getDeviceNames (false);
+        wanted.outputDeviceName = outputs.contains (current.outputDeviceName) ? current.outputDeviceName
+                                                                              : outputs[std::max (0, type->getDefaultDeviceIndex (false))];
+    }
+
+    if (! hasInput)
+    {
+        wanted.inputDeviceName = {};
+        wanted.inputChannels.clear();
+        wanted.useDefaultInputChannels = true;
+    }
+
+    if (! hasAll)
+    {
+        const auto news = ! unplugged.has_value();
+        unplugged = chosen;
+        explainWhatIsUnplugged (hasOutput, hasInput, wanted.outputDeviceName);
+
+        if (news)
+            saveState();
+
+        // When the speakers go, JUCE also closes every MIDI input and opens them again.
+        if (news && ! hasOutput)
+        {
+            if (onMidiInputLost)
+                onMidiInputLost();
+
+            refreshMidiInputs();
+        }
+    }
+
+    if (device != nullptr && ! closed && current.outputDeviceName == wanted.outputDeviceName
+        && current.inputDeviceName == wanted.inputDeviceName)
+    {
+        // As it should be, for now or altogether.
+        reconnect.stopTimer();
+        reopening = false;
+        failedAttempts = 0;
+
+        if (hasAll)
+            forgetUnplugged();
+
+        return false;
+    }
+
+    if (wanted.outputDeviceName.isEmpty() && wanted.inputDeviceName.isEmpty())
+    {
+        // Nothing to open: wait until something is plugged in. (JUCE may have opened a microphone.)
+        reconnect.stopTimer();
+
+        if (device != nullptr)
+            deviceManager.closeAudioDevice();
+
+        return true;
+    }
+
+    // After an attempt that failed (which also calls this), wait for the timer before the next; and
+    // after a few of them, for something to change.
+    const auto attempt = wanted.outputDeviceName + "|" + wanted.inputDeviceName;
+    const auto now = juce::Time::getMillisecondCounter();
+
+    if (attempt != lastAttempt)
+        failedAttempts = 0;
+
+    if (failedAttempts >= maxFailedAttempts)
+        return false;
+
+    if (failedAttempts > 0 && reconnect.isTimerRunning() && now - lastReopenTime < (juce::uint32) reconnectMilliseconds / 2)
+        return device == nullptr;
+
+    // Something came back, but what's open meanwhile works too: not in the middle of a recording.
+    const auto currentWorks = device != nullptr && ! closed && isPluggedIn (chosen->typeName, current.outputDeviceName, false)
+                              && isPluggedIn (chosen->typeName, current.inputDeviceName, true);
+
+    if (currentWorks && isRecording && isRecording())
+    {
+        reconnect.startTimer (reconnectMilliseconds);
+        return false;
+    }
+
+    // Don't go on for ever if it keeps closing by itself, or coming and going.
+    reconnect.stopTimer();
+    reopensInARow = now - lastReopenTime < 10 * (juce::uint32) reconnectMilliseconds ? reopensInARow + 1 : 1;
+    lastReopenTime = now;
+    reopening = reopensInARow <= maxReopensInARow;
+
+    if (! reopening)
+        return false;
+
+    juce::Logger::writeToLog ("Audio device: opening "
+                              + (wanted.outputDeviceName.isNotEmpty() ? wanted.outputDeviceName : juce::String ("no output")) + " and "
+                              + (wanted.inputDeviceName.isNotEmpty() ? wanted.inputDeviceName : juce::String ("no input"))
+                              + (hasAll ? "" : " (something that was chosen isn't plugged in)"));
+
+    // Closed first: a device that was unplugged must be opened anew, also if it has the same name.
+    lastAttempt = attempt;
+    deviceManager.closeAudioDevice();
+    const auto error = deviceManager.setAudioDeviceSetup (wanted, hasAll && unplugged.has_value());
+
+    if (error.isNotEmpty() || deviceManager.getCurrentAudioDevice() == nullptr)
+    {
+        // It may need a moment after it's plugged in: go back to what worked, and try again.
+        juce::Logger::writeToLog ("Audio device: that didn't open (" + error + ")");
+
+        if (currentWorks)
+            deviceManager.setAudioDeviceSetup (current, false);
+
+        lastReopenTime = juce::Time::getMillisecondCounter();
+
+        if (++failedAttempts < maxFailedAttempts)
+        {
+            reconnect.startTimer (reconnectMilliseconds);
+        }
+        else
+        {
+            reopening = false;
+            problemMessage = unpluggedMessage = "Your sound device (" + attempt.replace ("|", ", ").trimCharactersAtEnd (", ")
+                                              + ") is there, but Aether can't open it. Another program may be using it. Close "
+                                                "that program, then unplug the device and plug it in again, or choose another below.";
+        }
+    }
+
+    return true;
+}
+
+void AudioDeviceService::forgetUnplugged()
+{
+    unplugged.reset();
+    reopening = false;
+    reconnect.stopTimer();
+
+    if (problemMessage == unpluggedMessage)
+        problemMessage.clear();
+
+    unpluggedMessage.clear();
+}
+
+void AudioDeviceService::explainWhatIsUnplugged (bool hasOutput, bool hasInput, const juce::String& outputNow)
+{
+    const auto quoted = [] (const juce::String& name) { return "\"" + name + "\""; };
+    const auto& chosen = unplugged->setup;
+    const auto both = ! hasOutput && ! hasInput && chosen.inputDeviceName != chosen.outputDeviceName;
+
+    const auto what = both ? quoted (chosen.outputDeviceName) + " and " + quoted (chosen.inputDeviceName) + " aren't plugged in, or are switched off."
+                           : quoted (hasOutput ? chosen.inputDeviceName : chosen.outputDeviceName) + " isn't plugged in, or is switched off.";
+
+    auto meanwhile = hasOutput ? juce::String()
+                               : outputNow.isNotEmpty() ? "you hear Aether through " + quoted (outputNow)
+                                                        : juce::String ("there's no sound");
+    if (! hasInput)
+        meanwhile << (meanwhile.isNotEmpty() ? ", and " : "") << "only MIDI can be recorded";
+
+    const auto message = what + " For now, " + meanwhile + ". Aether uses "
+                       + (both ? "them again as soon as they're back." : "it again as soon as it's back.")
+                       + " To use something else instead, choose it below.";
+
+    // Only when it's news, so that it can be dismissed.
+    if (message != unpluggedMessage)
+    {
+        unpluggedMessage = message;
+        problemMessage = message;
+        juce::Logger::writeToLog ("Audio device: " + what);
+    }
 }
 
 void AudioDeviceService::handleDeviceChange()
 {
+    if (followPluggedInDevices())
+        return;
+
     if (deviceManager.getCurrentAudioDevice() != nullptr)
     {
         // Something is open and running: remember it as the setting to go back to.
@@ -260,16 +597,29 @@ bool AudioDeviceService::tryToOpenInMono (const juce::AudioDeviceManager::AudioD
 
 juce::String AudioDeviceService::applySetup (const juce::AudioDeviceManager::AudioDeviceSetup& setup)
 {
+    const auto current = deviceManager.getAudioDeviceSetup();
+
+    if (unplugged.has_value() && setup.outputDeviceName == current.outputDeviceName && setup.inputDeviceName == current.inputDeviceName)
+    {
+        // A sample rate or buffer size, chosen while something is unplugged: also for when it's back.
+        unplugged->setup.sampleRate = setup.sampleRate;
+        unplugged->setup.bufferSize = setup.bufferSize;
+    }
+    else
+    {
+        forgetUnplugged();
+    }
+
     const auto error = deviceManager.setAudioDeviceSetup (setup, true);
-
-    if (error.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr)
-        return {};
-
     const auto wantsStereoInput = setup.inputDeviceName.isNotEmpty()
                                && (setup.useDefaultInputChannels || setup.inputChannels.getHighestBit() > 0);
 
-    if (wantsStereoInput && tryToOpenInMono (setup))
+    if ((error.isEmpty() && deviceManager.getCurrentAudioDevice() != nullptr) || (wantsStereoInput && tryToOpenInMono (setup)))
+    {
+        // From now on this is what's in use (see followPluggedInDevices).
+        lastWorking = WorkingConfig { deviceManager.getCurrentAudioDeviceType(), deviceManager.getAudioDeviceSetup() };
         return {};
+    }
 
     return error.isNotEmpty() ? error : juce::String ("The device didn't open.");
 }
@@ -281,6 +631,7 @@ void AudioDeviceService::switchDriverType (const juce::String& typeName)
 
     // What the user has now: the same speakers (and microphone, or none) are wanted with the new driver.
     const auto previous = deviceManager.getAudioDeviceSetup();
+    forgetUnplugged();
     problemMessage.clear();
 
     deviceManager.setCurrentAudioDeviceType (typeName, true);   // JUCE's own guess of devices

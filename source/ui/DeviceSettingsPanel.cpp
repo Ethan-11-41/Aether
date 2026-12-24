@@ -3,6 +3,8 @@
 
 #include "devices/MidiKeyboards.h"
 
+#include <algorithm>
+
 namespace aether::ui
 {
 
@@ -115,6 +117,7 @@ DeviceSettingsPanel::DeviceSettingsPanel (AudioDeviceService& deviceService, con
 
     manager.addChangeListener (this);
     midiDevicesChanged = juce::MidiDeviceListConnection::make ([this] { refreshMidi(); });
+    devices.refreshMidiInputs();   // (another program may have let go of a keyboard since)
 
     refresh();
     startTimerHz (15);
@@ -336,41 +339,49 @@ void DeviceSettingsPanel::refresh()
 
 void DeviceSettingsPanel::refreshMidi()
 {
-    midiDevices = juce::MidiInput::getAvailableDevices();
+    midiInputs = devices.getMidiInputs();
 
-    bool same = (int) midiToggles.size() == midiDevices.size();
-    for (int i = 0; same && i < midiDevices.size(); ++i)
-        same = midiToggles[(size_t) i]->getButtonText() == midikeyboards::displayName (midiDevices[i].name, midiDevices[i].identifier);
-
-    if (! same)
+    if (! std::equal (midiToggles.begin(), midiToggles.end(), midiInputs.begin(), midiInputs.end(),
+                      [] (const auto& toggle, const auto& input) { return toggle->getButtonText() == input.name; }))
     {
         midiToggles.clear();
 
-        for (int i = 0; i < midiDevices.size(); ++i)
+        for (size_t i = 0; i < midiInputs.size(); ++i)
         {
-            auto toggle = std::make_unique<juce::ToggleButton> (midikeyboards::displayName (midiDevices[i].name, midiDevices[i].identifier));
+            auto toggle = std::make_unique<juce::ToggleButton> (midiInputs[i].name);
             toggle->setTooltip ("Ticked: Aether listens to this keyboard (you can play the selected MIDI track with it "
-                                "and record). Unticked: ignored. Aether remembers your choice.");
+                                "and record). Unticked: ignored. Aether remembers your choice. If a keyboard ever stops "
+                                "responding, untick it and tick it again to connect it afresh.");
             toggle->onClick = [this, i, t = toggle.get()]
             {
-                if (juce::isPositiveAndBelow (i, midiDevices.size()))
-                    manager.setMidiInputDeviceEnabled (midiDevices[i].identifier, t->getToggleState());
+                if (i < midiInputs.size())
+                    devices.switchMidiInput (midiInputs[i].identifier, t->getToggleState());
             };
             addAndMakeVisible (*toggle);
             midiToggles.push_back (std::move (toggle));
         }
     }
 
-    for (int i = 0; i < (int) midiToggles.size(); ++i)
-        midiToggles[(size_t) i]->setToggleState (manager.isMidiInputDeviceEnabled (midiDevices[i].identifier),
-                                                 juce::dontSendNotification);
+    juce::StringArray notOpened;
 
-    midiNote.setText (midiDevices.isEmpty()
+    for (size_t i = 0; i < midiInputs.size(); ++i)
+    {
+        midiToggles[i]->setToggleState (midiInputs[i].on, juce::dontSendNotification);
+
+        if (! midiInputs[i].on && ! midiInputs[i].switchedOff)
+            notOpened.add (midiInputs[i].name);
+    }
+
+    midiNote.setText (midiInputs.empty()
                           ? "No MIDI keyboard found. Plug one in (for example by USB) and it appears here, switched on. "
                             "You can also play with the on-screen keyboard (View menu)."
+                      : ! notOpened.isEmpty()
+                          ? "Couldn't connect to " + notOpened.joinIntoString (" or ") + ". Another program may be using it "
+                            "(often only one can at a time): close that program, then tick it here."
                           : "Ticked keyboards play the selected MIDI track and can be recorded. A newly plugged-in "
                             "keyboard is switched on automatically. The light shows when MIDI arrives.",
                       juce::dontSendNotification);
+    midiNote.setColour (juce::Label::textColourId, notOpened.isEmpty() ? theme.textDim : theme.warning);
 
     resized();
     repaint();

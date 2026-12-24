@@ -59,6 +59,13 @@ void AutomationRecorder::valueTreePropertyChanged (juce::ValueTree& tree, const 
     if (! enabled || writing || ! isPlaying())
         return;
 
+    // Undo and redo change settings too, but they aren't moves to record (and end any going on).
+    if (project.getUndoManager().isPerformingUndoRedo())
+    {
+        moves.clear();
+        return;
+    }
+
     const auto [trackId, target] = automation::targetOfProperty (project, tree, property);
 
     if (! target.isValid())

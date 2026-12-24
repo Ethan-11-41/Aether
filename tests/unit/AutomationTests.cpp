@@ -362,6 +362,14 @@ TEST_CASE ("Recording automation writes the moves of any control while playing",
     CHECK (pointsOf (lane).size() == 5);
     CHECK_THAT (valueAt (pointsOf (lane), *rangeOf (f.project, f.track, Target::volume()), bar + bar / 2, 0.0f), WithinAbs (-9.0, 1.0e-3));
 
+    // The undo itself isn't a move: a click just after it (as if a control was held) writes nothing.
+    CHECK (recorder.getNumActiveMoves() == 0);
+    held = true;
+    playhead += bar / 4;
+    recorder.update (5.6);
+    CHECK (pointsOf (lane).size() == 5);
+    held = false;
+
     // Effects (and switching them off) record too.
     const auto eq = edit::addInsert (f.project, f.track, "eq");
     playhead = 4 * bar;

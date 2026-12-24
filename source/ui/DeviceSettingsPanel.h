@@ -72,6 +72,8 @@ public:
     int getNumInputToggles() const noexcept       { return (int) inputToggles.size(); }
     juce::ToggleButton& getInputToggle (int index) { return *inputToggles[(size_t) index]; }
     int getNumMidiToggles() const noexcept        { return (int) midiToggles.size(); }
+    juce::ToggleButton& getMidiToggle (int index) { return *midiToggles[(size_t) index]; }
+    juce::String getMidiNote() const              { return midiNote.getText(); }
     juce::ComboBox& getTouchBox() noexcept        { return touchBox; }
 
     void paint (juce::Graphics&) override;
@@ -124,7 +126,7 @@ private:
 
     juce::Label midiHeading { {}, "MIDI keyboards" }, midiNote;
     std::vector<std::unique_ptr<juce::ToggleButton>> midiToggles;
-    juce::Array<juce::MidiDeviceInfo> midiDevices;   // in midiToggles order
+    std::vector<AudioDeviceService::MidiInputInfo> midiInputs;   // in midiToggles order
     juce::Label touchLabel { {}, "Touch" }, touchNote;
     juce::ComboBox touchBox;
     juce::Rectangle<int> midiLightArea;

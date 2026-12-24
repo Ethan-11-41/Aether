@@ -177,6 +177,43 @@ TEST_CASE ("The sustain pedal makes notes last until it's released", "[midi][mod
     CHECK (notes[3] == NoteData { 67, 70, 1200, 800 });   // still held at the end
 }
 
+TEST_CASE ("\"All notes off\" and \"all sound off\" end recorded notes the way they sound", "[midi][model]")
+{
+    using Message = juce::MidiMessage;
+    midi::NoteCollector collector;
+    collector.add (0, Message::noteOn (1, 60, (juce::uint8) 100));
+    collector.add (50, Message::controllerEvent (1, 64, 127));
+    collector.add (100, Message::allNotesOff (1));                    // every key is up: the pedal holds on
+    collector.add (200, Message::controllerEvent (1, 64, 0));
+    collector.add (300, Message::noteOn (1, 62, (juce::uint8) 90));
+    collector.add (350, Message::controllerEvent (1, 64, 127));
+    collector.add (400, Message::allSoundOff (1));                    // silence, whatever is held
+    collector.add (500, Message::noteOn (1, 64, (juce::uint8) 80));
+    collector.add (600, Message::noteOff (1, 64));                    // (and the pedal is up again)
+    const auto notes = collector.finish (1000);
+
+    REQUIRE (notes.size() == 3);
+    CHECK (notes[0] == NoteData { 60, 100, 0, 200 });
+    CHECK (notes[1] == NoteData { 62, 90, 300, 100 });
+    CHECK (notes[2] == NoteData { 64, 80, 500, 100 });
+}
+
+TEST_CASE ("Recorded notes and the pedal may start before the recording does", "[midi][model]")
+{
+    midi::NoteCollector collector;
+    collector.sustain (-1, true);
+    collector.noteOn (-500, 60, 100);
+    collector.noteOff (-100, 60);     // let go with the pedal down
+    collector.noteOn (-300, 64, 80);
+    collector.sustain (1000, false);
+    collector.noteOff (2000, 64);
+    const auto notes = collector.finish (3000);
+
+    REQUIRE (notes.size() == 2);
+    CHECK (notes[0] == NoteData { 60, 100, -500, 1500 });
+    CHECK (notes[1] == NoteData { 64, 80, -300, 2300 });
+}
+
 TEST_CASE ("MIDI files import as tracks with clips, in one undo step", "[midi][import]")
 {
     // A file at 480 ticks per quarter, 90 BPM: a melody on channel 1 and drums on channel 10,

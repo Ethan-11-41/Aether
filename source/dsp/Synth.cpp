@@ -370,6 +370,13 @@ namespace
                     pedal = false;
                     numHeld = 0;
                     break;
+
+                case NoteEvent::Type::keysUp:
+                    numHeld = 0;   // (no key to go back to)
+                    for (auto& v : voices)
+                        if (v.active && ! v.fromClip && v.keyDown)
+                            keyUp (v);
+                    break;
             }
         }
 
@@ -454,10 +461,13 @@ namespace
 
             for (auto& v : voices)
                 if (v.active && ! v.fromClip && v.note == note && v.keyDown)
-                {
-                    v.keyDown = false;
-                    if (pedal) v.sustained = true; else v.letGo();
-                }
+                    keyUp (v);
+        }
+
+        void keyUp (Voice& v) noexcept
+        {
+            v.keyDown = false;
+            if (pedal) v.sustained = true; else v.letGo();
         }
 
         void pushHeld (int note) noexcept

@@ -44,7 +44,7 @@ namespace
             engine.prepare (rate, block);
             sync = std::make_unique<TimelineSync> (project, engine, cache, [this] { return location; });
             recorder = std::make_unique<Recorder> (project, engine, *sync, [this] { return location; },
-                                                   [this] { return latency; }, [] { return 2; });
+                                                   [this] { return latency; }, [this] { return numInputs; });
         }
 
         ~Fixture()
@@ -97,7 +97,7 @@ namespace
         AudioFileCache cache;
         std::unique_ptr<TimelineSync> sync;
         std::unique_ptr<Recorder> recorder;
-        int latency = 0;
+        int latency = 0, numInputs = 2;
         std::int64_t clock = 0;   // samples the "sound card" has delivered
     };
 
@@ -205,6 +205,76 @@ TEST_CASE ("If the sound card has stopped, finishing a recording gives up but ke
     CHECK (f.folder.getChildFile ("Audio").getChildFile ("Vocals 1.wav").existsAsFile());
 }
 
+TEST_CASE ("If the sound card disappears while recording, the take ends there and is kept", "[recording][engine][devices]")
+{
+    Fixture f;
+    f.run (1024);
+
+    juce::StringArray finishedClips, problems;
+    f.recorder->onFinished = [&] (const juce::StringArray& ids) { finishedClips = ids; };
+    f.recorder->onProblem = [&] (const juce::String& problem) { problems.add (problem); };
+
+    REQUIRE (f.recorder->start().isEmpty());
+    f.run (24000);
+    const auto frames = f.engine.getRecordingStatus().frames;
+    CHECK (frames >= 24000);
+
+    // The USB microphone is pulled out; Windows goes on with another one, at another sample rate.
+    f.engine.audioDeviceStopped();
+    CHECK (f.engine.hasDeviceStopped());
+    CHECK_FALSE (f.engine.getTransportStatus().playing);
+    f.engine.audioDeviceAboutToStart (nullptr);
+    f.engine.prepare (44100.0, block);
+    f.run (4800);
+    f.recorder->poll();
+
+    CHECK_FALSE (f.recorder->isActive());
+    REQUIRE (finishedClips.size() == 1);
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].contains ("sound card stopped"));
+    CHECK (problems[0].contains ("is kept"));
+
+    const auto clip = clips::findClip (f.project, finishedClips[0]);
+    const auto recorded = readWav (resolveClipFile (f.location, clip.getFile()));
+    REQUIRE ((std::int64_t) recorded.size() == frames);
+    CHECK_THAT (recorded.back(), WithinAbs (micSample (1024 + frames - 1), 2.0e-7));
+    CHECK (clip.getStart() == 0);
+
+    // Recording again works as usual.
+    problems.clear();
+    f.engine.locate (0);
+    REQUIRE (f.recorder->start().isEmpty());
+    f.run (4800);
+    f.stopAndFinish();
+    CHECK (finishedClips.size() == 1);
+    CHECK (problems.isEmpty());
+}
+
+TEST_CASE ("If the sound card disappears during the count-in, Aether says so and leaves no files", "[recording][engine][devices]")
+{
+    Fixture f;
+    juce::StringArray problems;
+    f.recorder->onProblem = [&] (const juce::String& problem) { problems.add (problem); };
+    f.engine.setCountInBars (1);
+    REQUIRE (f.recorder->start().isEmpty());
+    f.run (4096);
+
+    f.engine.audioDeviceStopped();
+    f.recorder->poll();
+    f.recorder->poll();
+    CHECK_FALSE (f.recorder->isActive());
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].contains ("before the recording began"));
+    CHECK (clips::allClips (f.project).isEmpty());
+    CHECK (f.folder.getChildFile ("Audio").findChildFiles (juce::File::findFiles, false, "*.wav").isEmpty());
+
+    // Without any sound card, pressing Record explains it instead of waiting for ever.
+    CHECK (f.recorder->start().contains ("no sound card"));
+    CHECK_FALSE (f.recorder->isActive());
+    f.engine.audioDeviceAboutToStart (nullptr);
+    CHECK (f.recorder->start().isEmpty());
+}
+
 TEST_CASE ("Loop recording turns each pass into a take", "[recording][engine][takes]")
 {
     Fixture f;
@@ -252,6 +322,10 @@ TEST_CASE ("Recording explains what's missing instead of failing silently", "[re
     edit::setArmed (f.project, { f.vocals }, true);
     edit::setInput (f.project, { f.vocals }, 2, false);   // input 3, on a card with 2 inputs
     CHECK (f.recorder->start().contains ("only has 2 inputs"));
+    CHECK_FALSE (f.recorder->isActive());
+
+    f.numInputs = 0;                                      // the microphone was unplugged
+    CHECK (f.recorder->start().contains ("No microphone"));
     CHECK_FALSE (f.recorder->isActive());
 }
 

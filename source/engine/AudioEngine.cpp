@@ -4,6 +4,7 @@
 #include "devices/MidiKeyboards.h"
 
 #include "model/Mixer.h"
+#include "model/Recording.h"
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,7 @@ RecordingStatus AudioEngine::getRecordingStatus() const noexcept
 {
     RecordingStatus status;
     status.completed = reportRecordingsCompleted.load (std::memory_order_acquire);
+    status.interruptions = reportInterruptions.load (std::memory_order_relaxed);
     status.recording = reportRecording.load (std::memory_order_acquire);
     status.startSample = reportRecordStart.load (std::memory_order_relaxed);
     status.frames = reportRecordedFrames.load (std::memory_order_relaxed);
@@ -118,9 +120,11 @@ namespace
             return true;
         }
 
+        // "All sound off" stops everything. "All notes off" lets go of the keys, but not the pedal:
+        // some keyboards send it every time the last key comes up.
         if (status == 0xb0 && m.size >= 3 && (m.data[1] == 120 || m.data[1] == 123))
         {
-            e.type = dsp::NoteEvent::Type::allNotesOff;
+            e.type = m.data[1] == 120 ? dsp::NoteEvent::Type::allNotesOff : dsp::NoteEvent::Type::keysUp;
             return true;
         }
 
@@ -139,6 +143,13 @@ void AudioEngine::sendLiveMidi (const juce::MidiMessage& message)
 {
     if (wantedLive (message))
         uiMidi.tryPush (toLive (message));
+}
+
+void AudioEngine::releaseLiveNotes()
+{
+    // As messages from the keyboard, so that a recording hears them too.
+    sendLiveMidi (juce::MidiMessage::allSoundOff (1));
+    sendLiveMidi (juce::MidiMessage::pitchWheel (1, 8192));   // the middle
 }
 
 void AudioEngine::sendPreviewNote (const juce::String& trackId, int pitch, int velocity, bool on)
@@ -289,6 +300,15 @@ void AudioEngine::handleCommands (const TimelineSnapshot& timeline) noexcept AET
 
             case Command::Type::releaseNotes:
                 releaseNotes = true;
+
+                // Nothing is held any more, for the next recording either.
+                for (auto& key : liveKeys)
+                    if (key.state != LiveKey::State::ended)
+                    {
+                        key.state = LiveKey::State::ended;
+                        key.endedAt = liveClock;
+                    }
+                livePedal = false;
                 break;
         }
     }
@@ -774,7 +794,7 @@ void AudioEngine::collectLiveMidi (int numSamples) noexcept AETHER_NONBLOCKING
     // Messages from MIDI devices are placed in the block by when they arrived (as if the block
     // covered the last `numSamples` of time), so fast playing keeps its timing; the on-screen
     // keyboard's go at the start.
-    numLiveEvents = 0;
+    numLiveEvents = numLiveRemembered = 0;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto blockStartMs = now - 1000.0 * numSamples / sampleRate;
     LiveMidiMessage m;
@@ -835,9 +855,11 @@ namespace
                 break;
 
             case Type::allNotesOff:
-                hears = hears || held.pedal || std::any_of (held.keys.begin(), held.keys.end(), [] (bool down) { return down; });
+            case Type::keysUp:
+                hears = hears || std::any_of (held.keys.begin(), held.keys.end(), [] (bool down) { return down; })
+                              || (held.pedal && e.type == Type::allNotesOff);
                 held.keys = {};
-                held.pedal = false;
+                held.pedal = held.pedal && e.type == Type::keysUp;
                 break;
 
             case Type::modWheel:
@@ -1042,6 +1064,107 @@ void AudioEngine::recordMidi (int chunkStart, int recordFrom, int numSamples, st
     }
 }
 
+void AudioEngine::rememberLiveMidi (int untilOffset) noexcept AETHER_NONBLOCKING
+{
+    using Type = dsp::NoteEvent::Type;
+    using State = LiveKey::State;
+
+    for (; numLiveRemembered < numLiveEvents && liveEvents[(size_t) numLiveRemembered].offset < untilOffset; ++numLiveRemembered)
+    {
+        const auto& live = liveEvents[(size_t) numLiveRemembered];
+        const auto at = liveClock + live.offset;
+        auto& key = liveKeys[live.event.pitch & 127];
+
+        auto change = [at] (LiveKey& k, State from, State to)
+        {
+            if (k.state == from)
+            {
+                k.state = to;
+                k.endedAt = at;
+            }
+        };
+
+        auto changeAll = [&] (State from, State to)
+        {
+            for (auto& k : liveKeys)
+                change (k, from, to);
+        };
+
+        switch (live.event.type)
+        {
+            case Type::noteOn:
+                key = { State::down, live.event.velocity, at, at };
+                break;
+
+            case Type::noteOff:
+                change (key, State::down, livePedal ? State::pedalled : State::ended);
+                break;
+
+            case Type::sustain:
+                livePedal = live.event.value >= 0.5f;
+                if (! livePedal)
+                    changeAll (State::pedalled, State::ended);
+                break;
+
+            case Type::keysUp:
+                changeAll (State::down, livePedal ? State::pedalled : State::ended);
+                break;
+
+            case Type::allNotesOff:
+                livePedal = false;
+                changeAll (State::down, State::ended);
+                changeAll (State::pedalled, State::ended);
+                break;
+
+            case Type::pitchBend:
+            case Type::modWheel:
+            case Type::stopClipNotes:
+                break;
+        }
+    }
+}
+
+void AudioEngine::recordHeldMidi (int startOffset) noexcept AETHER_NONBLOCKING
+{
+    // A recording starts here. The pedal and the keys that are down, and keys played a moment ago,
+    // are recorded with the time they were pressed (before the start): recording::placeMidi then
+    // keeps what belongs to it. Otherwise a first note played a little early would be lost.
+    rememberLiveMidi (startOffset);
+    const auto start = liveClock + startOffset;
+    const auto early = (std::int64_t) std::llround (sampleRate * recording::earlySeconds);
+
+    auto push = [this] (std::int64_t index, int status, int data1, int data2)
+    {
+        recordedMidi.tryPush ({ index, { (std::uint8_t) status, (std::uint8_t) data1, (std::uint8_t) data2 }, 3 });
+    };
+
+    auto pushKeys = [&] (LiveKey::State state)
+    {
+        const auto down = state == LiveKey::State::down;
+
+        for (int pitch = 0; pitch < (int) liveKeys.size(); ++pitch)
+        {
+            const auto& key = liveKeys[(size_t) pitch];
+
+            if (key.velocity == 0 || key.state != state || (! down && start - key.pressedAt > early))
+                continue;
+
+            push (key.pressedAt - start, 0x90, pitch, key.velocity);
+
+            if (! down)
+                push (key.endedAt - start, 0x80, pitch, 0);
+        }
+    };
+
+    pushKeys (LiveKey::State::ended);   // (before the pedal, which would hold them)
+
+    if (livePedal)
+        push (-1, 0xb0, 64, 127);
+
+    pushKeys (LiveKey::State::pedalled);
+    pushKeys (LiveKey::State::down);
+}
+
 void AudioEngine::processChunk (const TimelineSnapshot& timeline, const float* const* inputs, int numInputs,
                                 float* const* outputs, int numOutputs, int numSamples, int chunkStart) noexcept AETHER_NONBLOCKING
 {
@@ -1095,6 +1218,7 @@ void AudioEngine::processChunk (const TimelineSnapshot& timeline, const float* c
             reportRecordStart.store (positionSamples, std::memory_order_relaxed);
             reportRecordedFrames.store (0, std::memory_order_relaxed);
             reportRecording.store (true, std::memory_order_release);
+            recordHeldMidi (chunkStart + done);
         }
 
         // Record continuously (also across loop jumps: the file is one long take).
@@ -1169,6 +1293,9 @@ void AudioEngine::process (const float* const* inputs, int numInputs,
         processChunk (timeline, chunkInputs.data(), usedInputs, chunkOutputs.data(), usedOutputs, length, start);
     }
 
+    rememberLiveMidi (numSamples);
+    liveClock += numSamples;
+
     // A latency measurement replaces the output while it runs.
     const auto& probe = probeExchange.acquire();
     if (probe.capture != nullptr && ! probe.capture->finished.load (std::memory_order_relaxed))
@@ -1208,12 +1335,29 @@ float AudioEngine::takeInputPeak (int channel) noexcept    { return takePeak (in
 //==============================================================================
 void AudioEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
+    deviceStopped.store (false, std::memory_order_relaxed);
+
     if (device != nullptr)
         prepare (device->getCurrentSampleRate(), device->getCurrentBufferSizeSamples());
 }
 
 void AudioEngine::audioDeviceStopped()
 {
+    // JUCE makes sure that process() isn't running now, nor until a device starts again.
+    deviceStopped.store (true, std::memory_order_relaxed);
+
+    if (recordingInto == nullptr && ! recordPending)
+        return;
+
+    // A recording can't go on: from here there's a gap, and what comes next may be another
+    // microphone, or run at another speed. It ends here, and what it has is kept (see Recorder).
+    reportInterruptions.fetch_add (1, std::memory_order_relaxed);
+    stopRecording();
+    stopClipNotes = stopClipNotes || playing;
+    playing = false;
+    countingIn = false;
+    reportPlaying.store (false, std::memory_order_relaxed);
+    reportCountingIn.store (false, std::memory_order_relaxed);
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputs,

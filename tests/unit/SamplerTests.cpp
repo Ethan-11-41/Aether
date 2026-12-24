@@ -501,3 +501,38 @@ TEST_CASE ("Letting go of a key stops its note in every voice mode, even after t
             CHECK (*std::max_element (out.begin() + 9600, out.end()) < 1.0e-4f);
         }
 }
+
+TEST_CASE ("\"All notes off\" lets go of the sampler's keys but not its pedal", "[sampler]")
+{
+    const auto tone = steady (0.5f, 10.0);
+    auto loudest = [] (const std::vector<float>& v, size_t from)
+    {
+        float m = 0.0f;
+        for (auto i = from; i < v.size(); ++i)
+            m = std::max (m, std::abs (v[i]));
+        return m;
+    };
+
+    NoteEvent pedalDown, pedalUp, keysUp;
+    pedalDown.type = pedalUp.type = NoteEvent::Type::sustain;
+    pedalDown.value = 1.0f;
+    keysUp.type = NoteEvent::Type::keysUp;
+
+    for (const int mode : { (int) sm::poly, (int) sm::mono, (int) sm::slide, (int) sm::legato })
+    {
+        INFO ("voice mode " << mode);
+        Fixture f;
+        f.addZone (tone);
+        f.set (sm::release, 10.0f);
+        f.set (sm::voiceMode, (float) mode);
+
+        f.run (4800, { Fixture::on (60), Fixture::on (64), pedalDown });
+        CHECK (loudest (f.run (24000, { keysUp }), 19200) > 0.05f);
+        CHECK (loudest (f.run (24000, { pedalUp }), 19200) < 1.0e-4f);
+
+        f.run (4800, { Fixture::on (60), Fixture::on (64) });
+        CHECK (loudest (f.run (24000, { keysUp }), 19200) < 1.0e-4f);
+        CHECK (loudest (f.run (24000, { Fixture::on (67) }), 19200) > 0.05f);
+        CHECK (loudest (f.run (24000, { Fixture::off (67) }), 19200) < 1.0e-4f);
+    }
+}

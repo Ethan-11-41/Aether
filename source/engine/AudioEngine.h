@@ -34,6 +34,7 @@ struct RecordingStatus
     std::int64_t startSample = 0;     // where on the timeline (samples) the recording began
     std::int64_t frames = 0;          // how much has been recorded so far
     std::uint32_t completed = 0;      // goes up by one each time a recording ends
+    std::uint32_t interruptions = 0;  // goes up by one each time the sound card stops during one
 };
 
 /** A MIDI message played live (on a keyboard, or the on-screen one), with when it arrived. */
@@ -53,7 +54,8 @@ struct PreviewNote
 };
 
 /** A MIDI message captured while recording: `index` counts samples from the start of the
-    recording (like a position in a recorded audio file). */
+    recording (like a position in a recorded audio file). Keys and the pedal already down when it
+    started come first, with an index before the start (negative). */
 struct RecordedMidiMessage
 {
     std::int64_t index = 0;
@@ -106,6 +108,10 @@ public:
     /** Silences every instrument, live notes too: a way out if a note is ever left sounding (e.g. a
         keyboard was unplugged with a key down). */
     void releaseAllNotes();
+
+    /** Lets go of everything being played live, the pedal too: the keyboard it was played on is
+        gone (unplugged, or switched off), so it can't say so itself. */
+    void releaseLiveNotes();
 
     /** Starts recording (after the count-in, if there is one; straight away if already playing)
         into the timeline's record ring (see TimelineSnapshot::recordRing). */
@@ -174,6 +180,9 @@ public:
     /** The sample rate the engine is running at (safe to call from the UI thread). */
     double getCurrentSampleRate() const noexcept   { return currentRate.load (std::memory_order_relaxed); }
 
+    /** True after the sound card stopped (it was unplugged, say) until one starts again. */
+    bool hasDeviceStopped() const noexcept         { return deviceStopped.load (std::memory_order_relaxed); }
+
     //==============================================================================
     // juce::AudioIODeviceCallback
 
@@ -222,6 +231,8 @@ private:
     void applyMidiFades (const TrackPlayback& track, int numSamples, bool playedLive) noexcept AETHER_NONBLOCKING;
     void playInstruments (const TimelineSnapshot& timeline, int chunkStart, int numSamples) noexcept AETHER_NONBLOCKING;
     void recordMidi (int chunkStart, int recordFrom, int numSamples, std::int64_t recordBase) noexcept AETHER_NONBLOCKING;
+    void rememberLiveMidi (int untilOffset) noexcept AETHER_NONBLOCKING;
+    void recordHeldMidi (int startOffset) noexcept AETHER_NONBLOCKING;
     void monitorInputs (const TimelineSnapshot& timeline, const float* const* inputs, int numInputs, int numSamples) noexcept AETHER_NONBLOCKING;
     void startCountIn (const TimelineSnapshot& timeline) noexcept AETHER_NONBLOCKING;
     int runCountIn (int numSamples) noexcept AETHER_NONBLOCKING;
@@ -270,7 +281,8 @@ private:
     std::atomic<int> reportCountInBeatsLeft { 0 };
     std::atomic<bool> reportRecording { false };
     std::atomic<std::int64_t> reportRecordStart { 0 }, reportRecordedFrames { 0 };
-    std::atomic<std::uint32_t> reportRecordingsCompleted { 0 };
+    std::atomic<std::uint32_t> reportRecordingsCompleted { 0 }, reportInterruptions { 0 };
+    std::atomic<bool> deviceStopped { false };
     std::array<std::atomic<float>, numMeteredChannels> outputPeaks {};
     std::array<std::atomic<float>, numMeteredChannels> inputPeaks {};
 
@@ -286,6 +298,19 @@ private:
     int numSegments = 0;
     std::array<LiveEvent, maxLiveEvents> liveEvents {};
     int numLiveEvents = 0;
+
+    // What was played live last on each key, for a recording that starts while it's held (or just after).
+    struct LiveKey
+    {
+        enum class State : std::uint8_t { ended, down, pedalled };   // pedalled: let go, but the pedal holds it
+        State state = State::ended;
+        std::uint8_t velocity = 0;                    // 0: never played
+        std::int64_t pressedAt = 0, endedAt = 0;      // by liveClock (pedalled: when it was let go)
+    };
+    std::array<LiveKey, 128> liveKeys {};
+    bool livePedal = false;
+    int numLiveRemembered = 0;                        // how many of liveEvents are in liveKeys already
+    std::int64_t liveClock = 0;                       // samples processed before this block
     std::array<dsp::NoteEvent, maxNoteEvents> noteEvents {};
     std::int64_t positionSamples = 0;   // the playhead, in samples from the start of the timeline
     std::int64_t automationSample = 0;                              // where automation is read this chunk (the playhead at its start)

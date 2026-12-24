@@ -194,3 +194,45 @@ TEST_CASE ("The keyboards' touch setting is chosen in the panel and remembered",
     DeviceSettingsPanel again { f.service, f.theme };
     CHECK (again.getTouchBox().getText() == "Light");
 }
+
+TEST_CASE ("The panel lists the MIDI keyboards and explains one it can't connect to", "[devices][ui][midi]")
+{
+    PanelFixture f;
+    CHECK (f.panel.getNumMidiToggles() == 0);
+    CHECK (f.panel.getMidiNote().startsWith ("No MIDI keyboard found"));
+
+    const juce::MidiDeviceInfo piano { "Piano", "usb#piano" }, pads { "Pads", "usb#pads" };
+    FakeKeyboards keyboards;
+    keyboards.plugIn (piano);
+    keyboards.plugIn (pads);
+    keyboards.inUseElsewhere.add (pads.identifier);
+    f.service.setMidiPorts (keyboards.ports());
+
+    DeviceSettingsPanel panel { f.service, f.theme };
+    REQUIRE (panel.getNumMidiToggles() == 2);
+    CHECK (panel.getMidiToggle (0).getButtonText() == "Piano");
+    CHECK (panel.getMidiToggle (0).getToggleState());
+    CHECK_FALSE (panel.getMidiToggle (1).getToggleState());
+    CHECK (panel.getMidiNote().startsWith ("Couldn't connect to Pads."));
+
+    // Ticked while the other program still has it: it stays unticked, with the same explanation.
+    panel.getMidiToggle (1).setToggleState (true, juce::sendNotificationSync);
+    panel.refresh();   // (called by itself when the devices change)
+    CHECK_FALSE (panel.getMidiToggle (1).getToggleState());
+    CHECK (panel.getMidiNote().startsWith ("Couldn't connect to Pads."));
+
+    // With the other program closed it works.
+    keyboards.inUseElsewhere.clear();
+    panel.getMidiToggle (1).setToggleState (true, juce::sendNotificationSync);
+    panel.refresh();
+    CHECK (panel.getMidiToggle (1).getToggleState());
+    CHECK (keyboards.works (pads));
+    CHECK (panel.getMidiNote().startsWith ("Ticked keyboards play"));
+
+    // Unticked by the user: no need to explain anything.
+    panel.getMidiToggle (0).setToggleState (false, juce::sendNotificationSync);
+    panel.refresh();
+    CHECK_FALSE (panel.getMidiToggle (0).getToggleState());
+    CHECK_FALSE (keyboards.works (piano));
+    CHECK (panel.getMidiNote().startsWith ("Ticked keyboards play"));
+}

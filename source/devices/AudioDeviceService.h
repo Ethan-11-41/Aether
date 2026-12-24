@@ -18,6 +18,8 @@ namespace aether
 
     - Opens the device the user chose last time (or the system default on first run).
     - Remembers the user's choice (device, sample rate, buffer size) in the settings file.
+    - If the microphone, headphones or sound card are unplugged, goes on with what's left, and
+      goes back to them when they're plugged in again.
     - If the user picks a setting that fails to open, it goes back to the last setting that
       worked and explains the likely reason (see getProblemMessage()), instead of leaving
       Aether with no sound at all.
@@ -45,15 +47,47 @@ public:
     void removeMidiCallback (juce::MidiInputCallback* callback);
 
     /** Switches on every MIDI input (keyboards, the Kawai over USB...) except those the user
-        switched off in the settings. Called at start-up and whenever a MIDI device is plugged in
-        or out; public so the tests can call it. */
+        switched off, and lets go of any that are gone (unplugged, or turned off), so that they
+        work again when they come back. One that can't be opened is tried again a few times, a
+        second apart: it may need a moment after it's plugged in. Called at start-up and whenever
+        a MIDI device is plugged in or out; the settings call it to try again. */
     void refreshMidiInputs();
+
+    /** A MIDI input that's plugged in. */
+    struct MidiInputInfo
+    {
+        juce::String identifier;
+        juce::String name;           // as shown to the user (see midikeyboards::displayName)
+        bool on = false;             // Aether is listening to it
+        bool switchedOff = false;    // the user switched it off (neither: it couldn't be opened)
+    };
+
+    std::vector<MidiInputInfo> getMidiInputs() const;
+
+    /** The user switches an input on or off: does it, and remembers it for next time. */
+    void switchMidiInput (const juce::String& identifier, bool on);
+
+    /** Called when an input Aether was listening to is gone or switched off: keys and a pedal
+        still held on it won't be let go any more. */
+    std::function<void()> onMidiInputLost;
+
+    /** How MIDI inputs are found and opened: through JUCE's device manager; the tests use pretend
+        keyboards. */
+    struct MidiPorts
+    {
+        std::function<juce::Array<juce::MidiDeviceInfo>()> available;
+        std::function<bool (const juce::String& identifier)> isOpen;
+        std::function<void (const juce::String& identifier, bool open)> setOpen;
+    };
+
+    void setMidiPorts (MidiPorts ports);
 
     /** The names of the MIDI inputs that are switched on, as shown to the user (with the maker
         added when Windows' name doesn't say it: see midikeyboards::displayName). */
     juce::StringArray getEnabledMidiInputNames() const;
 
     static constexpr const char* midiOffKey = "midiInputsSwitchedOff";
+    static constexpr int midiRetryMilliseconds = 1000;
 
     /** How hard MIDI keyboards have to be played (a midikeyboards::Touch), remembered in the
         settings. The engine is told separately (AudioEngine::setKeyboardTouch). */
@@ -71,7 +105,7 @@ public:
         error if neither worked (Aether then goes back to the previous setting, as usual). */
     juce::String applySetup (const juce::AudioDeviceManager::AudioDeviceSetup& setup);
 
-        /** Latency of the currently open device (invalid if no device is open), including the
+    /** Latency of the currently open device (invalid if no device is open), including the
         measured round trip if this exact setting (driver, devices, sample rate, buffer size)
         has been measured. */
     LatencyInfo getLatencyInfo() const;
@@ -105,6 +139,14 @@ public:
     /** Reacts to a change of device. Called automatically; public so tests can call it directly. */
     void handleDeviceChange();
 
+    /** Whether a recording is running. A device that's plugged in again meanwhile is gone back to
+        when it's finished, because changing devices ends a recording. */
+    std::function<bool()> isRecording;
+
+    static constexpr int reconnectMilliseconds = 1000;
+    static constexpr int maxFailedAttempts = 5;    // to open what came back (it may be in use elsewhere)
+    static constexpr int maxReopensInARow = 20;    // when devices keep coming and going, or closing
+
     /** How deferred work is run. By default it is posted to the message thread; tests replace
         this to run it immediately. */
     void setDeferredRunner (std::function<void (std::function<void()>)> runner);
@@ -129,7 +171,15 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     juce::String measuredLatencyKey() const;
-    void rememberMidiChoices();
+    bool isPluggedIn (const juce::String& typeName, const juce::String& deviceName, bool isInput) const;
+    bool followPluggedInDevices();
+    void explainWhatIsUnplugged (bool hasOutput, bool hasInput, const juce::String& outputNow);
+    void forgetUnplugged();
+    static std::unique_ptr<juce::XmlElement> toXml (const WorkingConfig& config);
+    static WorkingConfig fromXml (const juce::XmlElement& xml);
+    juce::StringArray getSwitchedOffMidiInputs() const;   // by their own names
+    bool connectMidiInputs();                              // false if one couldn't be opened
+    void retryMidiInputs();
     void restoreLastWorkingConfig (const juce::String& failedTypeName, const juce::String& driverError);
     bool tryToOpen (const juce::AudioDeviceManager::AudioDeviceSetup& setup);
     bool tryToOpenInMono (const juce::AudioDeviceManager::AudioDeviceSetup& setup);
@@ -139,11 +189,21 @@ private:
     juce::AudioDeviceManager deviceManager;
     juce::String startupError, problemMessage;
     std::optional<WorkingConfig> lastWorking;
+    std::optional<WorkingConfig> unplugged;   // what was chosen, while (part of) it isn't plugged in
+    juce::String unpluggedMessage;
+    juce::TimedCallback reconnect { [this] { handleDeviceChange(); } };
+    juce::uint32 lastReopenTime = 0;
+    juce::String lastAttempt;
+    int failedAttempts = 0, reopensInARow = 0;
+    bool reopening = false;                   // from the first attempt until it worked
     bool restorePending = false;
     std::function<void (std::function<void()>)> runDeferred;
     std::function<juce::String()> driverErrorSource;
+    MidiPorts midi;
+    juce::StringArray openMidiInputs;   // identifiers, as of the last refresh
+    juce::TimedCallback midiRetry { [this] { retryMidiInputs(); } };
+    int midiRetriesLeft = 0;
     juce::MidiDeviceListConnection midiDevicesChanged;
-    bool refreshingMidi = false;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (AudioDeviceService)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioDeviceService)

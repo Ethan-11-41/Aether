@@ -75,7 +75,7 @@ namespace midi
     private:
         void end (std::int64_t time, int pitch);
 
-        struct Held { std::int64_t start = -1; int velocity = 0; bool released = false; };
+        struct Held { std::int64_t start = 0; int velocity = 0; bool sounding = false, released = false; };
         std::array<Held, 128> held {};
         bool pedal = false;
         std::vector<NoteData> notes;

@@ -8,7 +8,8 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
 
 ## [0.18.1] - 2026-12-24
 
-A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), with what it found fixed.
+A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), of playing and
+recording MIDI, and of what happens when something is unplugged, with what it found fixed.
 
 ### Fixed
 - **A click where a stretched recording was cut in two.** The two parts are now stretched as one,
@@ -33,10 +34,35 @@ A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), with w
 - A number in a long recording's name ("Take 120.wav") could be taken for its tempo.
 - **Clicking a clip's edge or a warp marker** without dragging could move it to the nearest beat
   line.
+- **The first note of a MIDI recording could be lost.** After a count-in (and at a punch-in, or as
+  the loop came round), a note played even slightly ahead of the beat was thrown away, and people
+  usually play slightly ahead. A note up to a tenth of a second early now starts with the
+  recording, and so does a chord you already hold when it starts. The pedal counts too if it's
+  already down.
+- **A MIDI keyboard that was turned off and on again** (or unplugged and plugged back in) while
+  Aether was open stayed silent until Aether was restarted. It now works again by itself within a
+  few seconds, and notes or a pedal held at that moment are let go.
+- **A MIDI keyboard that another program was using** when Aether started was remembered as if you
+  had switched it off, so it stayed off the next time too. Aether now only remembers what you
+  switch off yourself, tries again (also when you open the Audio settings), and says there what's
+  wrong.
+- **A USB microphone that was unplugged and plugged in again** stayed silent until Aether was
+  restarted, and Aether never went back to headphones or a sound card that had been unplugged. It
+  now carries on with what's left and uses them again as soon as they're back, also when you plug
+  them in after starting Aether. (When the microphone goes, it doesn't switch to another one by
+  itself: that could howl through the speakers.) Your choice stays remembered meanwhile; with a
+  MIDI keyboard connected, Aether could forget it.
+- **If the microphone or sound card disappears during a recording**, the recording now ends there,
+  what you recorded is kept, and Aether says so. It went on recording silence, or at the wrong
+  speed if another device took over.
+- With keyboards that send "all notes off" every time the last key comes up, notes held by the
+  pedal stopped, and drum sounds were cut short.
 - **Notes that kept sounding after you let go of the key**: when another track was selected while a
   key or the pedal was held, when the Synth's **Voices** changed while keys were held (the recorded
   instruments had this until 0.17.1), and when you clicked elsewhere or changed octave while
   playing with the computer keys.
+- **Undo while recording automation** (Write automation on, the song playing) was taken for a knob
+  move, and a click just after it could write over automation.
 - **Export**: closing the export window while clips were being stretched could freeze Aether for up
   to half a minute. A track that is muted but let through by its mute automation had no stem.
 

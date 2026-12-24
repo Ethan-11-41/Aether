@@ -1,6 +1,6 @@
 # Milestone 17: what to test
 
-About 40 minutes. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
+About 55 minutes. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
 0.18.0 first) from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**). As before,
 if Windows blocks the download, check Windows Security > Protection history (see 0.12.0).
@@ -87,6 +87,34 @@ section 2.
 3. If a note ever keeps sounding, press **Stop** (twice if the song is playing) to end it, and tell
    me what you did just before.
 
+## 7. The first note of a recording
+
+1. Arm a MIDI track (**R** on the track), set the count-in to 1 bar (the box next to the
+   metronome), press **R** on the computer keyboard and play a chord right on beat one, as you
+   normally would (don't try to be late).
+   **You should see** that first chord in the clip, at its very start.
+2. The same with the loop on, for two or three passes: the first chord of every pass should be
+   there.
+
+## 8. Unplugging things and plugging them in again
+
+1. With Aether open and a MIDI track selected, play a few notes on your Kawai. Turn it off (or pull
+   out its USB cable), wait about ten seconds, and turn it on again.
+   **You should hear** it play in Aether again within a few seconds, without restarting Aether.
+2. Once more, but hold a key and the pedal while pulling out the cable: the sound should end by
+   itself after a moment.
+3. If it stays silent, untick the keyboard in the Audio settings and tick it again, and tell me
+   whether that helped (and what the yellow text there says, if there is any).
+4. If you have a USB microphone or headset (skip this if not): choose it in the Audio settings,
+   record something on an audio track, and pull its cable out while recording.
+   **You should see** the recording end within a second or two, a message saying so, and the clip
+   with what you had recorded.
+5. Plug it in again, wait a few seconds, and record again: it should work, without restarting
+   Aether or choosing it again.
+6. The same with headphones that have their own USB cable: pull them out while a song plays. The
+   sound should go on through the computer's speakers, and move back to the headphones when you
+   plug them in.
+
 ## Not there yet (so don't worry about these)
 
 - Big tempo changes (much more than 1.5 times faster or slower) smear drum hits a little.
@@ -94,6 +122,8 @@ section 2.
   ("auto-tune") is the next milestone, M18.
 - The tempo of a loop is only read from its name, not guessed from its sound.
 - Warp markers only on clips that don't loop.
+- Recorded **audio** starts exactly at the end of the count-in, so if you strum a little early, the
+  very beginning of that strum is missing. (MIDI keeps it, see section 7.)
 - Slow sounds (pads, held vocals) have few clear hits, so Fix timing may not find their beat.
 
 ## Reporting back

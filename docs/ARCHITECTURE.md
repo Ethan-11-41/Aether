@@ -140,7 +140,23 @@ Separate process:   plug-in scanner
   time); messages go through a lock-free queue (the on-screen keyboard has its own, from the UI
   thread) and are placed in the next block by their arrival time. While recording they are also
   passed, numbered like samples of the recording, to the Recorder, which turns them into notes.
-  Each track remembers which keys, pedal and pitch bend are held on it (`HeldLive`), so it still
+  Keys and the pedal already down when a recording starts, and keys played in the 0.1 s before,
+  come first, with times before the start; `recording::placeMidi` puts such an early note at the
+  start (also at a punch-in, and at each pass of a loop) instead of dropping it (0.18.1).
+- MIDI keyboards come and go (0.18.1). JUCE's device manager keeps the connection of an unplugged
+  one as if it were open, and then doesn't open it when it comes back, so
+  `AudioDeviceService::refreshMidiInputs` closes the ones that are gone, opens the ones that should
+  be on (trying a few times), and says when one was lost (`AudioEngine::releaseLiveNotes`). The
+  user's own choices are remembered only when they're made in the settings. The tests use pretend
+  keyboards that behave the same way (`FakeKeyboards`).
+- Audio devices come and go too (0.18.1). JUCE only reacts when the speakers go: it opens the
+  default devices. A microphone that goes stays dead, also after it's plugged in again.
+  `AudioDeviceService::followPluggedInDevices` has one rule: open what was chosen, or as much of it
+  as is plugged in (other speakers if need be, but never another microphone), and stay ready to go
+  back. What was chosen stays the saved setting meanwhile. The engine ends a recording when its
+  device stops (`AudioEngine::audioDeviceStopped`), and `Recorder` keeps the take and explains it.
+  The tests' pretend devices die when they're unplugged, as the real ones do (`FakeSockets`).
+- Each track remembers which keys, pedal and pitch bend are held on it (`HeldLive`), so it still
   hears them let go after another track is selected (0.18.1). Stop, when nothing plays, releases
   every note (`AudioEngine::releaseAllNotes`).
 
