@@ -122,7 +122,10 @@ Separate process:   plug-in scanner
   same code as playback, so an export is exactly what you hear. Audio files are loaded at the
   export's sample rate by a private `AudioFileCache`.
 - Stems are renders of the project copy with one track soloed (solo-in-place keeps its buses,
-  sends and the master), so they add up to the mix.
+  sends and the master), so they add up to the mix. Since 0.18.1 each render's copy leaves out
+  what isn't heard in it (a stem's other tracks, tracks muted all along, recordings outside the
+  range), and the renders share a `RenderCache`: files are read once, and the clips that need
+  stretching are stretched once, on several cores, before the first render that needs them.
 - WAV and FLAC are written by JUCE; MP3 by LAME (`io/Mp3Encoder`), a separate LGPL library loaded
   at run time (built by `cmake/AetherLame.cmake`).
 
@@ -137,6 +140,9 @@ Separate process:   plug-in scanner
   time); messages go through a lock-free queue (the on-screen keyboard has its own, from the UI
   thread) and are placed in the next block by their arrival time. While recording they are also
   passed, numbered like samples of the recording, to the Recorder, which turns them into notes.
+  Each track remembers which keys, pedal and pitch bend are held on it (`HeldLive`), so it still
+  hears them let go after another track is selected (0.18.1). Stop, when nothing plays, releases
+  every note (`AudioEngine::releaseAllNotes`).
 
 - The piano roll (`ui/PianoRoll`) edits notes through `model/NoteEdits`, which refers to notes
   by their ValueTree nodes: a node stays the same object through edits, undo and redo, so the
@@ -194,9 +200,10 @@ Separate process:   plug-in scanner
   the typical tempo, and the best smooth path through them (Viterbi) the tempo at each moment.
   Dynamic programming (Ellis 2007) then picks the chain of beats that lands on the strongest
   onsets at that tempo; it runs twice (the second time following the first chain's beats), the
-  beats are moved exactly onto their onsets, and empty beats are spread evenly. A check halves
-  the tempo when every other beat carries much heavier notes. Plain C++, on the UI thread
-  (a 5-minute performance takes about 0.15 s in a debug build).
+  beats are moved exactly onto their onsets, and empty beats are spread evenly. Since 0.18.1 this
+  is done for each tempo that could be meant (twice, half, three for two or four), and the most
+  convincing chain is kept: strong onsets on its beats, bars that repeat, even beats, an ordinary
+  tempo. Plain C++, on the UI thread.
 - `model/MidiTiming` uses the beats: "steady" maps each note's time to a position between the
   ticks of the two beats around it (each beat on the song's beat grid, bar 1 of the playing on a
   bar line; with less strength each beat keeps part of its distance from a line fitted through
@@ -221,19 +228,31 @@ Separate process:   plug-in scanner
   says whether it differs from the recording's own speed (or the clip is transposed).
   `engine/StretchCache` renders such clips in the background with `dsp/TimeStretch` (Signalsmith
   Stretch, seeded so the result is always the same, at the engine's rate, following the map in
-  256-sample blocks after an exact start as in its `exact()`), keyed by a fingerprint of the job.
+  64-sample blocks after an exact start as in its `exact()`), keyed by a fingerprint of the job.
   `buildTimelineSnapshot` asks a `StretchResolver` for each such clip: TimelineSync's gives the
   ready result, or the clip's previous one while the new one is made (or none: it then plays
-  unstretched for a moment); the exporter renders synchronously. The audio thread only ever
-  plays finished buffers, as for any clip.
-- Audio timing (M17). `time/AudioOnsets` finds hits (6 band-pass bands, log-energy rise against
-  the loudest of the previous 10 to 30 ms, peaks standing out from their surroundings, then the
-  exact sample the sound starts rising). `model/MidiTiming` treats an audio clip's hits as notes
+  unstretched for a moment); the exporter makes them all first. The audio thread only ever plays
+  finished buffers, as for any clip.
+- Since 0.18.1 clips that carry on where another stops (a recording cut in two) are one
+  `StretchJob` (up to about a minute), as sound waves stretched apart don't meet at a cut; joins
+  between stretched and unstretched parts get a 5 ms crossfade. A job that is part of one made
+  before (`StretchJob::find`: trimmed, split, moved) plays that part of it.
+  `timestretch::keepHits` bends the time map so the first 50 ms of each hit keep their natural
+  speed, and the gap before the next hit makes up for it.
+- The snapshot, the timeline and the piano roll are rebuilt once per edit, on the next turn of
+  the message loop (`juce::AsyncUpdater`), not once per changed property: an edit can change
+  thousands of notes. Tests call `TimelineSync::flush()`.
+- Audio timing (M17). `time/AudioOnsets` finds hits: a spectrum every 5 ms in third-octave bands,
+  each on a scale relative to its own background noise, the bands' rises added up, peaks standing
+  out from their surroundings, then the exact sample the sound starts, in the part of the spectrum
+  that jumped (0.18.1; before, six band-pass bands). `model/MidiTiming` treats an audio clip's hits as notes
   (given by a `miditiming::AudioHits` function: the UI finds them from the loaded audio, cached per
   file) and turns its fixes into warp markers (steady: one per beat; follow: one per tempo change,
   so the recording keeps its time and follows the new tempo from then on). Its `PlayedTiming`
-  record keeps where it was before the first fix, so fixes never stack. `quantizeAudioClips` puts
-  a marker on every clear hit, moved towards the song's grid.
+  record keeps where it was before the first fix, so fixes never stack; it stays valid while the
+  sample the fix placed still plays where it was placed, so edges trimmed or cut since are kept.
+  `quantizeAudioClips` gives each grid line the hit most likely meant for it (clear and close),
+  with a warp marker moved towards the line; the clip's edges move only if a hit needs the room.
 - Sound effects (M16, `dsp/SoundEffects`): risers, a reverse swell and a downlifter are made to
   any length (so they last whole bars at the song's tempo), from seeded noise through a sweeping
   state-variable filter, or polyBLEP saws (no aliasing); impacts, booms and whooshes are the

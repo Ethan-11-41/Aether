@@ -4,7 +4,7 @@ An honest list of what works. Updated at the end of every milestone.
 
 **Legend:** ✅ Working · 🟡 Partial · 🧪 Stub/placeholder · ⬜ Not started
 
-Current version: **0.18.0** (Milestone 17: stretching and audio timing)
+Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked and corrected)
 
 ## Milestone 0: skeleton and build pipeline
 
@@ -119,7 +119,7 @@ Current version: **0.18.0** (Milestone 17: stretching and audio timing)
 | Starter synth with six presets and its own settings | ✅ | Kept for projects made before 0.11 (the Synth replaces it for new tracks). |
 | MIDI keyboards over USB, switched on automatically (also when plugged in later) | ✅ | Bluetooth MIDI isn't supported yet (Windows needs a different system for it): use USB. |
 | Playing through the selected / armed / "play through" MIDI track | ✅ | |
-| Sustain pedal and pitch bend | ✅ | Other controllers (mod wheel, expression) are ignored for now. |
+| Sustain pedal and pitch bend | ✅ | The mod wheel works in the Synth (0.11.0). Other controllers (expression) are ignored for now. |
 | On-screen keyboard, computer-keyboard playing | ✅ | |
 | MIDI light in the toolbar | ✅ | |
 | Recording MIDI (count-in, punch, loop overdub, latency correction) | ✅ | The sustain pedal is recorded as longer notes, not as pedal movements. |
@@ -273,12 +273,13 @@ Current version: **0.18.0** (Milestone 17: stretching and audio timing)
 
 | Feature | Status | Notes |
 |---|---|---|
-| Time-stretching and pitch-shifting | ✅ | Signalsmith Stretch (MIT). Tested automatically: pitch kept when stretched, pitch shifted when transposed, every hit within 6 ms of where it should be, the same result every time. It sounds best for modest changes (about 0.75 to 1.5 times the speed); much bigger changes smear drum hits a little. |
-| Audio clips that follow the tempo (stay in their bars) | ✅ | Clip menu. Recordings made with the metronome, loops with a tempo in their name, and sound effects follow it by themselves. Made in the background; a long clip takes a moment (it plays unstretched meanwhile). Held in memory, like the recordings. |
-| Warp markers you can drag | ✅ | On clips that follow the tempo and don't loop. A looping clip follows the tempo through its own tempo only. |
+| Time-stretching and pitch-shifting | ✅ | Signalsmith Stretch (MIT). Tested automatically: pitch kept when stretched, pitch shifted when transposed, every hit within 6 ms of where it should be, no click at a cut, the same result every time. Since 0.18.1 the first moment of every hit keeps its natural speed. It sounds best for modest changes (about 0.75 to 1.5 times the speed); much bigger changes smear drum hits a little. |
+| Audio clips that follow the tempo (stay in their bars) | ✅ | Clip menu. Recordings made with the metronome, loops with a tempo in their name, and sound effects follow it by themselves. Made in the background, about a second per minute of recording: a long recording is made again whole after a change to its warp markers (it plays the earlier result meanwhile). Trimming, cutting, moving and copying need nothing made again (0.18.1). Held in memory, like the recordings. |
+| Warp markers you can drag | ✅ | On clips that follow the tempo and don't loop. New ones go on the hit under the mouse (0.18.1). A looping clip follows the tempo through its own tempo only. |
 | Transposing audio clips | ✅ | Up to 2 octaves either way. Voices shifted a long way sound unnatural (no formant correction yet); pitch correction is M18. |
-| Finding the beat of a recording; Fix timing (steady or follow) for recordings | ✅ | Hits found automatically (tested on drums and plucked notes). Works best on clear hits (drums, guitar, piano); slow pads and vocals have few clear hits, so the beat may not be found. |
-| Quantize recordings | ✅ | Every clear hit moves towards the grid. |
+| Finding the beat of a recording; Fix timing (steady or follow) for recordings | ✅ | Hits found automatically. In 0.18.1 tested on 64 made-up takes in several styles, with noise, ghost notes and drifting tempo: 96% of beats and 97% of bar starts right. Not yet tested on many real recordings. Works best on clear hits (drums, guitar, piano); slow pads and vocals have few clear hits, so the beat may not be found. |
+| Quantize recordings | ✅ | The clearest hit for each grid line moves towards it; ghost notes between keep their place (0.18.1). Together with selected MIDI clips, in one undo step. |
+| Exporting stretched clips | ✅ | Each is stretched once for the mix and all the stems, on several cores; can be cancelled (0.18.1). |
 | The tempo of a loop without one in its name | 🟡 | Not guessed: type it (clip menu > Its own tempo), or use Fix timing. |
 
 ## Everything else

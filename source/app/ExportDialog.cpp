@@ -123,6 +123,7 @@ ExportDialog::ExportDialog (const ui::Theme& themeToUse, const Project& projectT
 
     status.setColour (juce::Label::textColourId, theme.text);
     status.setJustificationType (juce::Justification::topLeft);
+    status.setMinimumHorizontalScale (1.0f);   // (wraps instead of squashing long texts)
     addAndMakeVisible (status);
     addChildComponent (progressBar);
 

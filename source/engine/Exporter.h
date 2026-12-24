@@ -86,8 +86,10 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
                             ExportRange range, bool includeTail, juce::AudioBuffer<float>& output,
                             const std::function<bool (float)>& progress = {}, RenderCache* shared = nullptr);
 
-/** Writes stereo audio in the chosen format (16-bit is dithered). */
-juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const ExportOptions& options, const juce::File& file);
+/** Writes stereo audio in the chosen format (16-bit is dithered). `progress` is called with 0..1
+    and returns false to cancel (the unfinished file is then deleted). */
+juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const ExportOptions& options, const juce::File& file,
+                             const std::function<bool (float)>& progress = {});
 
 /** An export: prepared on the UI thread (it copies the project), then run on a background thread. */
 class ExportJob
@@ -122,8 +124,6 @@ private:
         juce::ValueTree state;    // a private copy of the project, with what's heard in this render
         juce::File file;
     };
-
-    juce::File uniqueFile (const juce::String& baseName) const;
 
     ExportOptions options;
     ProjectLocation location;

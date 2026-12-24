@@ -1,6 +1,7 @@
 # Milestone 17: what to test
 
-About 30 minutes. Install **Aether-Setup-0.18.0.exe** from the newest green run on the
+About 40 minutes. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
+0.18.0 first) from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**). As before,
 if Windows blocks the download, check Windows Security > Protection history (see 0.12.0).
 
@@ -24,7 +25,10 @@ section 2.
    pitch.
 4. Ctrl+Z puts the tempo back, and the clip with it.
 5. Untick **Follow the song's tempo**: it plays at its own speed again (out of time if the tempo
-   changed).
+   changed). Ctrl+Z.
+6. Change the song's tempo again (so the clip is stretched), then cut the clip in two in the middle
+   of a ringing sound: put the playhead there and press **S**. Play across the cut.
+   **You should hear** no click and no gap, as if it weren't cut.
 
 ## 2. A loop at another tempo
 
@@ -37,10 +41,12 @@ section 2.
 
 ## 3. Warp markers
 
-1. On a clip that follows the tempo, **double-click the waveform** on a hit (e.g. a snare).
-   **You should see** a small triangle at the top of the clip, with a line down through it.
+1. On a clip that follows the tempo, **double-click the waveform** near a hit (e.g. a snare).
+   **You should see** a small triangle at the top of the clip, with a line down through it, exactly
+   where the hit starts (hold Alt while double-clicking to put it exactly under the mouse instead).
 2. Drag the triangle left or right: that hit moves, and the audio before and after it stretches
    to fit (the clip's start stays put). Let go on a beat line: **you should hear** the hit there.
+   Just clicking the triangle, without dragging, should change nothing.
 3. Right-click the triangle > **Remove this warp marker**. Right-click the clip > **Remove the
    warp markers** removes all of them.
 
@@ -53,16 +59,33 @@ section 2.
    with the metronome: in time. (You'll see warp markers on every beat.)
 4. Open **Fix timing** again and choose **Make the song's tempo follow your playing**: the
    recording goes back to sounding exactly as you played it, and the tempo lane follows you.
-5. **Put it back as I played it**: as it was before any fix.
+5. Trim a bit off the clip's start or end, then fix it again the other way: **the part you trimmed
+   off should stay off**.
+6. Right-click it > **Put the timing back as I played it**: as it was before any fix (still
+   trimmed).
+7. If you recorded a guitar and a keyboard together: select both clips (Ctrl+click), then **Fix
+   timing** on either. Both are fixed together and stay together.
 
 ## 5. Quantize and pitch
 
 1. Select a recording that's a little loose (played with the metronome), press **Q**, choose
-   1/8 or 1/16 and 100% > Apply: its hits move onto the grid.
+   1/8 or 1/16 and 100% > Apply: its hits move onto the grid, the first and last ones too. (With a
+   MIDI clip selected as well, both are quantized, and one Ctrl+Z undoes both.)
 2. Right-click any audio clip > **Pitch > Up a semitone**: **you should hear** it higher, same
    speed, and see "pitch +1" on it. **Back to the original pitch** undoes it.
-3. Export the song (**File > Export audio...**): the stretched and transposed clips sound in the
-   file as they do in Aether.
+3. Export the song (**File > Export audio...**) with **Stems** ticked too: the stretched and
+   transposed clips sound in the files as they do in Aether. While it says "stretching clips",
+   **Cancel** should stop it at once.
+
+## 6. Notes that stop when you let go
+
+1. Select a MIDI track with a sound that lasts (an organ or a pad). Hold a key on your keyboard,
+   click another MIDI track, then let go of the key: **the note should stop**. Try it with the
+   pedal held too.
+2. On a Synth track, hold a chord while you change **Voices** (in the Synth's window), then let
+   go: **every note should stop**.
+3. If a note ever keeps sounding, press **Stop** (twice if the song is playing) to end it, and tell
+   me what you did just before.
 
 ## Not there yet (so don't worry about these)
 
@@ -76,5 +99,6 @@ section 2.
 ## Reporting back
 
 Does a recording stay in time when you change the tempo, and does it sound natural? Do the warp
-markers do what you expect? Did Fix timing find the beat of your recordings? Anything that sounds
-wrong (smeared, echoey, a click), and on what kind of sound.
+markers do what you expect? Did Fix timing find the beat of your recordings (and if not, what was
+played, and what tempo did it say)? Anything that sounds wrong (smeared, echoey, a click), and on
+what kind of sound.

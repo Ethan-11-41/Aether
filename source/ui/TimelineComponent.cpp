@@ -1010,8 +1010,7 @@ private:
 
         if (onHits && owner.findHits)
         {
-            constexpr auto near = 7.0;   // pixels
-            auto closest = near;
+            auto closest = 7.0;   // pixels
 
             for (const auto& hit : owner.findHits (clip))
             {

@@ -290,4 +290,7 @@ if(AETHER_BUILD_APP)
     install(FILES "${PROJECT_SOURCE_DIR}/LICENSE"    DESTINATION . RENAME LICENSE.txt COMPONENT Aether)
     install(FILES "${PROJECT_SOURCE_DIR}/CREDITS.md" DESTINATION . RENAME CREDITS.txt COMPONENT Aether)
     install(FILES "${PROJECT_SOURCE_DIR}/resources/fonts/Inter-LICENSE.txt" DESTINATION licenses COMPONENT Aether)
+    install(FILES "${signalsmith_stretch_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME Signalsmith-Stretch-LICENSE.txt COMPONENT Aether)
+    install(FILES "${signalsmith_linear_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses RENAME Signalsmith-Linear-LICENSE.txt COMPONENT Aether)
+    install(FILES "${juce_SOURCE_DIR}/JUCE.spdx.json" DESTINATION licenses COMPONENT Aether)   # the code bundled inside JUCE
 endif()

@@ -25,8 +25,9 @@ with deep customisation underneath.
 > any of it (draw lanes under the tracks, or record your knob moves); find the tempo of MIDI you
 > played without the metronome, then make it steady or make the song's tempo follow it, and
 > quantize whole clips; add risers, impacts and other sound effects made to the song's tempo, and
-> cinematic drums; and export the mix and stems to WAV, FLAC or MP3. Next (M17): time-stretching,
-> and tempo and timing for recorded audio. See
+> cinematic drums; stretch recordings and loops to the song's tempo, fix and quantize their
+> timing, and change their pitch; and export the mix and stems to WAV, FLAC or MP3. Next (M18):
+> pitch correction. See
 > [docs/STATUS.md](docs/STATUS.md) for exactly what works, and
 > [docs/ROADMAP.md](docs/ROADMAP.md) for what's coming.
 
@@ -70,7 +71,7 @@ See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md).
 | Play / pause | Space |
 | Record / stop recording | R / R or Space |
 | Punch in/out on/off | P |
-| Go to start (also scrolls back to the start) | Home (or Stop while stopped) |
+| Go to start (also scrolls back to the start) | Home (or Stop while stopped, which also ends any note left sounding) |
 | Loop on/off / metronome on/off | L / K |
 | Zoom in / out | Ctrl+= / Ctrl+- (or Ctrl + mouse wheel) |
 | Scroll the timeline sideways | Shift + mouse wheel |

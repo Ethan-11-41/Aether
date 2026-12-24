@@ -421,7 +421,7 @@ TrackListComponent::~TrackListComponent()
     tracksNode.removeListener (this);
 }
 
-void TrackListComponent::childrenChanged (const juce::ValueTree& parent)
+void TrackListComponent::nodesChanged (const juce::ValueTree& parent)
 {
     if (parent == tracksNode)
         rebuild();

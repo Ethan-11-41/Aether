@@ -6,6 +6,63 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-24
+
+A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), with what it found fixed.
+
+### Fixed
+- **A click where a stretched recording was cut in two.** The two parts are now stretched as one,
+  so a cut can't be heard. (And a clip that stops just before a hit no longer lets an instant of
+  that hit through.)
+- **The beat of a recording is found much more reliably.** On 64 made-up takes (drums, strumming,
+  piano, with room noise, ghost notes and drifting tempo), 96% of the beats are now right (was 80%)
+  and 97% of the bar starts (was 59%). Hits are placed within about 3 ms (was 6 ms), and noise,
+  hiss or a ringing note no longer hides or fakes a hit. MIDI you played is less often heard at
+  half, double or three quarters of its tempo too (93% right, was 77%).
+- **Trimming or cutting a recording after fixing its timing** was forgotten by the next fix, and by
+  "Put it back as I played it": the parts you had cut off came back.
+- **Quantizing a recording** left its first and last hits where they were, and could put a quiet
+  ghost note on the beat instead of the real hit.
+- Choosing **another take** of a loop recording could move it off the beat, and **reversing** a
+  clip could make it start following the tempo.
+- **Loops** whose file is a moment too long or too short drifted a little more with every repeat.
+  They now repeat in whole beats (so do copies made with Ctrl+D).
+- **Swapping a sound effect** you had trimmed or cut could move it off its bar.
+- Adding a warp marker to a clip could shift the whole clip; "It's twice as fast" did nothing on a
+  clip with warp markers.
+- A number in a long recording's name ("Take 120.wav") could be taken for its tempo.
+- **Clicking a clip's edge or a warp marker** without dragging could move it to the nearest beat
+  line.
+- **Notes that kept sounding after you let go of the key**: when another track was selected while a
+  key or the pedal was held, when the Synth's **Voices** changed while keys were held (the recorded
+  instruments had this until 0.17.1), and when you clicked elsewhere or changed octave while
+  playing with the computer keys.
+- **Export**: closing the export window while clips were being stretched could freeze Aether for up
+  to half a minute. A track that is muted but let through by its mute automation had no stem.
+
+### Changed
+- **Stretched drums and plucked notes are crisper**: the first moment of every hit plays at its
+  natural speed.
+- **Trimming, cutting, moving or copying** a stretched clip doesn't make it again: no
+  "stretching...", it's right straight away.
+- **Big edits are instant.** Quantizing 2000 notes took almost a second (undoing it too), and
+  dragging a warp marker in a long recording was jerky.
+- **Export with stems is much faster**: every recording is stretched once for the mix and all the
+  stems, on several cores, and a stem only plays its own track. A one-minute song with six
+  stretched recordings: 7 seconds instead of 60. You can see how many clips are still to be
+  stretched, and cancel at any time.
+- **New warp markers go exactly on the hit** under the mouse (hold Alt for exactly where you
+  click).
+- **Fix timing** and **Quantize** in a clip's right-click menu work on notes and recordings
+  selected together, as one undo step. A recording's menu also has **Put the timing back as I
+  played it**.
+- **Stop** pressed when nothing is playing also ends any note left sounding (say, the keyboard was
+  unplugged with a key down).
+- The Fix timing window waits for a recording that is still being read (it said there were too few
+  hits), and says when a tempo is the song's from before the timing was fixed.
+- The licences of Signalsmith Stretch and Signalsmith Linear are installed with Aether (in
+  `licenses`).
+
 ## [0.18.0] - 2026-11-13 - Milestone 17: stretching and audio timing
 
 ### Added

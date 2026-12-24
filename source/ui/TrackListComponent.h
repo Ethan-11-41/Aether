@@ -135,11 +135,11 @@ private:
 
     // Only tracks being added, removed or moved need new headers (not clips, sends or effects);
     // lanes shown, hidden, added or removed need new lane headers.
-    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override        { childrenChanged (parent); }
-    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override { childrenChanged (parent); }
-    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override         { childrenChanged (parent); }
+    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override        { nodesChanged (parent); }
+    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override { nodesChanged (parent); }
+    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override         { nodesChanged (parent); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
-    void childrenChanged (const juce::ValueTree& parent);
+    void nodesChanged (const juce::ValueTree& parent);
     void rebuildLanes();
     void repaintHeaders();
 

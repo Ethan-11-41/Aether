@@ -296,10 +296,13 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
 }
 
 //==============================================================================
-juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const ExportOptions& options, const juce::File& file)
+juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const ExportOptions& options, const juce::File& file,
+                             const std::function<bool (float)>& progress)
 {
     file.getParentDirectory().createDirectory();
     constexpr int chunk = 8192;
+
+    const auto carryOn = [&] (int done) { return ! progress || progress ((float) done / (float) std::max (1, audio.getNumSamples())); };
 
     if (options.format == ExportFormat::mp3)
     {
@@ -310,6 +313,13 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
 
         for (int done = 0; done < audio.getNumSamples(); done += chunk)
         {
+            if (! carryOn (done))
+            {
+                encoder.close();
+                file.deleteFile();
+                return juce::Result::fail ("Cancelled.");
+            }
+
             const auto n = std::min (chunk, audio.getNumSamples() - done);
 
             if (auto result = encoder.write (audio.getReadPointer (0, done), audio.getReadPointer (1, done), n); result.failed())
@@ -354,6 +364,13 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
 
     for (int done = 0; done < audio.getNumSamples(); done += chunk)
     {
+        if (! carryOn (done))
+        {
+            writer = nullptr;   // closes the file
+            file.deleteFile();
+            return juce::Result::fail ("Cancelled.");
+        }
+
         const auto n = std::min (chunk, audio.getNumSamples() - done);
 
         for (int ch = 0; ch < 2; ++ch)
@@ -491,7 +508,7 @@ juce::String ExportJob::getCurrentStep() const
 
     const auto stretching = stretchesLeft.load();
     return renders[(size_t) index].label + " (" + juce::String (index + 1) + " of " + juce::String ((int) renders.size()) + ")"
-           + (stretching > 0 ? ", stretching clips to the song's tempo (" + juce::String (stretching) + " to go)" : juce::String());
+           + (stretching > 0 ? ", stretching clips (" + juce::String (stretching) + " to go)" : juce::String());
 }
 
 juce::Result ExportJob::run()
@@ -541,7 +558,13 @@ juce::Result ExportJob::run()
                           + juce::String (isMix ? ", or tick Normalize." : "."));
         }
 
-        if (const auto written = writeAudioFile (audio, options, renders[i].file); written.failed())
+        const auto written = writeAudioFile (audio, options, renders[i].file, [this, i, count] (float done)
+        {
+            progress = ((float) i + 0.9f + done * 0.1f) / count;
+            return ! cancelled.load();
+        });
+
+        if (written.failed())
             return written;
 
         files.add (renders[i].file);

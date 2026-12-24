@@ -471,3 +471,28 @@ TEST_CASE ("A stem is exactly what you'd hear with its track soloed", "[export][
         CHECK (different == 0);
     }
 }
+
+TEST_CASE ("Cancelling while a file is being written leaves no half file behind", "[export][formats]")
+{
+    Fixture f;
+    juce::AudioBuffer<float> audio (2, 10 * 48000);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < audio.getNumSamples(); ++i)
+            audio.setSample (ch, i, tone (i));
+
+    for (const auto format : { ExportFormat::wav, ExportFormat::flac, ExportFormat::mp3 })
+    {
+        const auto options = f.options (format);
+        const auto file = options.folder.getChildFile ("Song" + options.extension());
+        INFO (file.getFileName());
+
+        auto last = 0.0f;
+        CHECK (writeAudioFile (audio, options, file, [&last] (float done) { last = done; return done < 0.5f; }).getErrorMessage() == "Cancelled.");
+        CHECK (last >= 0.5f);
+        CHECK (last < 0.6f);
+        CHECK_FALSE (file.exists());
+
+        CHECK (writeAudioFile (audio, options, file).wasOk());
+        CHECK (file.getSize() > 100000);
+    }
+}

@@ -122,7 +122,7 @@ public:
         {
             g.setColour (theme.textDim);
             g.setFont (juce::FontOptions (13.0f));
-            g.drawText ("No notes", getLocalBounds(), juce::Justification::centred);
+            g.drawText ("No notes or hits", getLocalBounds(), juce::Justification::centred);
         }
     }
 
@@ -159,6 +159,8 @@ TimingPanel::TimingPanel (const Theme& themeToUse, Project& projectToEdit, const
     setUpLabel (title, 20.0f, false);
     setUpLabel (summary, 14.0f, false);
     setUpLabel (outcome, 14.0f, false);
+    summary.setMinimumHorizontalScale (1.0f);   // (wrap onto more lines rather than squash the text)
+    outcome.setMinimumHorizontalScale (1.0f);
     setUpLabel (steadyText, 13.0f, true);
     setUpLabel (followText, 13.0f, true);
     setUpLabel (nearLabel, 13.0f, true);
@@ -212,8 +214,8 @@ TimingPanel::TimingPanel (const Theme& themeToUse, Project& projectToEdit, const
     songTempoChoice.setRadioGroupId (tempoGroup);
     playedTempoChoice.setTooltip ("The steady tempo is the tempo you played at. The whole song gets this one tempo (any tempo "
                                   "changes it had are replaced).");
-    songTempoChoice.setTooltip ("Keeps the song's tempo: your notes line up with its beats and bars, so they play faster or "
-                                "slower than you played them.");
+    songTempoChoice.setTooltip ("Keeps the song's own tempo (or puts it back, if fixing the timing changed it): your notes "
+                                "line up with its beats and bars, so they play faster or slower than you played them.");
     playedTempoChoice.onClick = [this] { if (playedTempoChoice.getToggleState()) setUseSongTempo (false); };
     songTempoChoice.onClick = [this] { if (songTempoChoice.getToggleState()) setUseSongTempo (true); };
 

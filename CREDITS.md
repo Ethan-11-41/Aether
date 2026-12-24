@@ -20,7 +20,7 @@ redistribute under the licence shown. "Shipped" means it is part of the installe
 | [Ogg / Vorbis](https://xiph.org/vorbis/) (bundled with JUCE) | 1.3.6 / 1.3.7 | BSD-3-Clause | Ogg Vorbis audio files | Yes |
 | [Opus](https://opus-codec.org) (bundled with JUCE) | 1.6.1 | BSD-3-Clause | Opus audio files | Yes |
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 1.4.0 | MIT | Time-stretching and pitch-shifting (clips that follow the tempo, transposing) | Yes, built into Aether.exe |
-| [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | MIT | The FFT that Signalsmith Stretch uses | Yes, built into Aether.exe |
+| [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | MIT | The FFT that Signalsmith Stretch uses, and finding the hits in recordings | Yes, built into Aether.exe |
 | [Catch2](https://github.com/catchorg/Catch2) | 3.16.1 | BSL-1.0 | Automated tests | No (tests only) |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) | 6 or 7 | Inno Setup licence | Building Setup.exe | No (build tool) |
 | [LAME](https://lame.sourceforge.io) | 3.100 | LGPL-2.0-or-later | MP3 export | Yes, as a separate library (libmp3lame.dll) |
@@ -28,7 +28,8 @@ redistribute under the licence shown. "Shipped" means it is part of the installe
 | [Inter](https://rsms.me/inter/) font (Regular and SemiBold) | 4.1 | SIL Open Font License 1.1 | The interface's text | Yes, built into Aether.exe |
 
 The complete list of code bundled inside JUCE, with exact licences, is in JUCE's
-`JUCE.spdx.json` file.
+`JUCE.spdx.json` file (installed as `licenses/JUCE.spdx.json`). The licence texts of Signalsmith
+Stretch and Signalsmith Linear are installed in the `licenses` folder too.
 
 The temporary Reverb effect (Milestone 4) uses JUCE's `juce::Reverb`, which is based on the
 public-domain "Freeverb" by Jezar at Dreampoint. The temporary Delay is Aether's own code.
@@ -48,7 +49,7 @@ Copyright (c) 2016 The Inter Project Authors. Its licence is in `resources/fonts
 and is installed as `licenses/Inter-LICENSE.txt`.
 
 Planned for later milestones (will be added to this table when actually used): VST3 SDK (MIT),
-Signalsmith Stretch (MIT), CLAP SDK (MIT), r8brain-free-src (MIT), Lucide icons (ISC).
+CLAP SDK (MIT), r8brain-free-src (MIT), Lucide icons (ISC).
 
 ## Sounds
 
