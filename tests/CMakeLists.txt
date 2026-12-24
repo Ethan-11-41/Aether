@@ -22,6 +22,7 @@ add_executable(aether_tests
     unit/GridTests.cpp
     unit/KeyboardPanelTests.cpp
     unit/LatencyInfoTests.cpp
+    unit/MessageBoxTests.cpp
     unit/MidiEngineTests.cpp
     unit/MidiKeyboardTests.cpp
     unit/MidiModelTests.cpp

@@ -358,6 +358,9 @@ Separate process:   plug-in scanner
   that show the shortcut, and (M27) a shortcut editor.
 - Pop-up menus are shown with `ui::showMenuFor` (`ui/SafeMenu.h`), so a choice does nothing once
   the song it belongs to is closed: JUCE carries out a choice a moment after the click (0.18.1).
+- Questions (`juce::MessageBoxOptions`): the usual choice comes first (Return presses it), and the
+  button that changes nothing has result 0 (Escape presses it). Letters press nothing, as they also
+  play notes: `AetherLookAndFeel::createAlertWindowForOptions` (0.18.1).
 
 ## Code layout
 

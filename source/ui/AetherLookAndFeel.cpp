@@ -92,6 +92,31 @@ void AetherLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b
     g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
 }
 
+std::unique_ptr<juce::AlertWindow> AetherLookAndFeel::createAlertWindowForOptions (const juce::MessageBoxOptions& options)
+{
+    auto window = LookAndFeel_V4::createAlertWindowForOptions (options);
+    const auto& buttons = options.getButtons();
+
+    if (buttons.size() > 1)
+    {
+        for (const auto& b : buttons)
+        {
+            if (auto* button = window->getButton (b.getText()))
+            {
+                button->clearShortcuts();
+
+                if (&b == &buttons.front())
+                    button->addShortcut (juce::KeyPress (juce::KeyPress::returnKey));
+
+                if (b.getCode() == 0)
+                    button->addShortcut (juce::KeyPress (juce::KeyPress::escapeKey));
+            }
+        }
+    }
+
+    return window;
+}
+
 void AetherLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert,
                                       const juce::Rectangle<int>&, juce::TextLayout& textLayout)
 {

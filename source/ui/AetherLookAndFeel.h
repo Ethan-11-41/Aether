@@ -1,6 +1,8 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #pragma once
 
+#include <memory>
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Theme.h"
@@ -21,6 +23,12 @@ public:
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& backgroundColour,
                                bool isMouseOverButton, bool isButtonDown) override;
+
+    /** The keys in questions: Return presses the first button, and Escape the one that changes nothing
+        (the one with result 0). JUCE lets Escape press the last button, whatever that does, and a
+        button's first letter press it; but in Aether letters also play notes, and a D shouldn't
+        choose "Don't save". */
+    std::unique_ptr<juce::AlertWindow> createAlertWindowForOptions (const juce::MessageBoxOptions& options) override;
 
     /** Pop-up message boxes: a small round icon instead of JUCE's large, cut-off triangle. */
     void drawAlertBox (juce::Graphics&, juce::AlertWindow&, const juce::Rectangle<int>& textArea,

@@ -187,13 +187,13 @@ ProjectView::ProjectView (AppContext& context, Project& projectToShow)
                 .withMessage ("Punch in/out is on, so only what you play inside the loop region is recorded, and there's nothing "
                               "of this recording in there.\n\nDo you want to keep all of it anyway, where you played it? (To record "
                               "everywhere again, turn Punch in/out off: its button is next to Loop, or press P.)")
-                .withButton ("Keep it", 1)
-                .withButton ("Delete it", 2)
+                .withButton ("Keep it", 0)   // (Escape, too)
+                .withButton ("Delete it", 1)
                 .withAssociatedComponent (this),
             [this] (int result)
             {
                 if (auto answered = std::exchange (keepAnswer, nullptr))
-                    answered (result != 2);   // (Escape keeps it, too)
+                    answered (result != 1);
             });
     };
     recorder->restartSoundCard = [&devices = ctx.devices] { devices.restartDevice(); };

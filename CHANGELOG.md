@@ -47,6 +47,10 @@ fixed.
   with audio, drag the clip's edge to get them back.
 - **A MIDI recording in which no notes came in** disappeared without a word. Aether now says so, and
   what to check.
+- **Keys in Aether's questions** could do harm: a letter pressed the button that starts with it, so a
+  D (also a note on the computer keyboard) at "Save changes?" chose "Don't save", and Escape in
+  "About Aether" opened the web page. Now Return presses the first button, Escape changes nothing,
+  and letters do nothing.
 - **Editing a note in a trimmed MIDI clip** (moving it, quantizing, and so on) brought back everything
   you had trimmed off its end. What you trim off now stays off, until you drag the edge out again.
 - **A MIDI keyboard that was turned off and on again** (or unplugged and plugged back in) while
