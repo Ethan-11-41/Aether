@@ -1,5 +1,8 @@
 # Milestone 16: what to test
 
+**If you've done sections 1 to 3: sections 4 and 5 are also in the [M18 checklist](M18-checklist.md),
+together with what's new since: use that one.**
+
 About 30 minutes. Install **Aether-Setup-0.17.1.exe** (or newer) from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**). As before,
 if Windows blocks the download, check Windows Security > Protection history (see 0.12.0).

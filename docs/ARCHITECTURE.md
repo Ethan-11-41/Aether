@@ -76,7 +76,7 @@ Separate process:   plug-in scanner
 - Almost all of the engine's time in that test goes to the synth voices (10 tracks of dense
   chords with long releases); 40 audio tracks with effects cost about 2%. With the Synth (0.11)
   the test takes about 25% of the time available; a big unison pad with 8 notes held costs about
-  2% of one core.
+  2% of one core, and pitch correction (0.19.0) about 1.5% for each voice.
 
 ### Timing
 - Timeline positions are integers: **960,000 ticks per quarter note**, which is exact for

@@ -8,6 +8,7 @@ cmake_minimum_required(VERSION 3.25)
 # The version number lives in one place: the VERSION file at the repository root.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" AETHER_VERSION LIMIT_COUNT 1)
 string(STRIP "${AETHER_VERSION}" AETHER_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)   # a build notices when it changes
 
 project(Aether VERSION ${AETHER_VERSION} LANGUAGES C CXX)
 

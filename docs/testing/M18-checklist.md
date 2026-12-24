@@ -5,8 +5,9 @@ This is the only checklist you need. It has the new pitch correction, and everyt
 
 Install **Aether-Setup-0.19.0.exe** from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**); you don't need
-the versions in between. As before, if Windows blocks the download, check Windows Security >
-Protection history (see 0.12.0).
+the versions in between. GitHub keeps the file there until about 24 March 2027; if it's gone, ask
+me for a new one. As before, if Windows blocks the download, check Windows Security > Protection
+history (see 0.12.0).
 
 | Part | What it's about | What you need | About |
 |---|---|---|---|

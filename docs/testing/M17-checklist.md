@@ -1,5 +1,8 @@
 # Milestone 17: what to test
 
+**Everything here is also in the [M18 checklist](M18-checklist.md), together with what's new in
+0.19.0: use that one.**
+
 About an hour. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
 0.18.0 first) from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**). As before,
