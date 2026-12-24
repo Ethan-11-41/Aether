@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "model/EditCommands.h"
+#include "ui/SafeMenu.h"
 #include "ui/TrackListComponent.h"
 
 using namespace aether;
@@ -182,4 +183,34 @@ TEST_CASE ("Files dropped on a track header go onto that track; below the tracks
     // Dropped below the tracks.
     f.list.filesDropped ({ "/music/song.mid" }, 20, row * 4 + 10);
     CHECK (receivedTrack.isEmpty());
+}
+
+TEST_CASE ("A menu that's still open when its song closes does nothing any more", "[ui][tracks]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    auto part = std::make_unique<juce::Component>();
+    int chosen = 0;
+
+    juce::PopupMenu empty, sub, menu;
+    sub.addItem ("In a sub-menu", [&chosen] { chosen += 10; });
+    menu.addItem ("At the top", [&chosen] { ++chosen; });
+    menu.addSubMenu ("Empty", empty);
+    menu.addSubMenu ("More", sub);
+    menu.addItem ("Nothing to do", false, false, nullptr);
+    const auto shown = ui::whileExists (*part, menu);
+
+    const auto chooseAll = [&shown]
+    {
+        for (juce::PopupMenu::MenuItemIterator it (shown, true); it.next();)
+            if (const auto& item = it.getItem(); item.action != nullptr)
+                item.action();
+    };
+
+    chooseAll();
+    CHECK (chosen == 11);
+
+    // JUCE carries out a choice a moment after the click: by now, the song is closed.
+    part = nullptr;
+    chooseAll();
+    CHECK (chosen == 11);
 }

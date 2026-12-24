@@ -153,10 +153,10 @@ EffectEditor::~EffectEditor()
     projectState.removeListener (this);
 }
 
-void EffectEditor::show (const Theme& theme, Project& project, const juce::String& insertId, juce::Rectangle<int> screenArea)
+juce::CallOutBox& EffectEditor::show (const Theme& theme, Project& project, const juce::String& insertId, juce::Rectangle<int> screenArea)
 {
     auto editor = std::make_unique<EffectEditor> (theme, project, insertId);
-    juce::CallOutBox::launchAsynchronously (std::move (editor), screenArea, nullptr);
+    return juce::CallOutBox::launchAsynchronously (std::move (editor), screenArea, nullptr);
 }
 
 void EffectEditor::refresh()

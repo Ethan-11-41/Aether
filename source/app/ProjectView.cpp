@@ -175,6 +175,7 @@ ProjectView::ProjectView (AppContext& context, Project& projectToShow)
         offerTimingAfterRecording (clipIds);
     };
     recorder->onProblem = [this] (const juce::String& problem) { showProblem ("Recording", problem); };
+    recorder->restartSoundCard = [&devices = ctx.devices] { devices.restartDevice(); };
 
     timeline->liveRecording = [this]
     {

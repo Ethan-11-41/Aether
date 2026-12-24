@@ -56,6 +56,9 @@ fixed.
 - **If the microphone or sound card disappears during a recording**, the recording now ends there,
   what you recorded is kept, and Aether says so. It went on recording silence, or at the wrong
   speed if another device took over.
+- **If the sound card hangs during a recording**, Stop had no effect, and closing the song lost what
+  you had played on a MIDI keyboard. Aether now restarts the sound card after two seconds, and keeps
+  the take.
 - **A full disk during a recording** (or a USB disk pulled out) went unnoticed, and usually left the
   take unreadable. The recording now ends by itself, all that fitted on the disk is kept, and Aether
   says why.
@@ -72,6 +75,8 @@ fixed.
   key or the pedal was held, when the Synth's **Voices** changed while keys were held (the recorded
   instruments had this until 0.17.1), and when you clicked elsewhere or changed octave while
   playing with the computer keys.
+- A menu that was still open when its song closed could crash Aether if you then chose something in
+  it.
 - **Undo while recording automation** (Write automation on, the song playing) was taken for a knob
   move, and a click just after it could write over automation.
 - **Export**: closing the export window while clips were being stretched could freeze Aether for up

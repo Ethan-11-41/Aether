@@ -26,8 +26,8 @@ namespace aether
     - stop(): stops the transport. When the engine confirms the recording has ended, the last
       sound is written, the files are closed, and the clips are added (all tracks in one undo
       step), corrected for latency, with punch and loop takes applied (see model/Recording.h).
-    - If the sound card stops (it was unplugged, say), or the disk is full, the recording ends
-      there, and is kept.
+    - If the sound card stops (it was unplugged, say) or hangs, or the disk is full, the recording
+      ends there, and is kept.
 
     Use from the UI thread. It checks on the engine 20 times a second (or when poll() is called).
 */
@@ -52,8 +52,9 @@ public:
 
     /** Stops and finishes the recording straight away, adding its clips to the project, before
         returning (used before closing the project, so a take isn't lost). Waits up to
-        `timeoutMs` for the audio engine to confirm the stop; returns false if it didn't (e.g. the
-        sound card stopped working), in which case the recorded files are still kept. */
+        `timeoutMs` for the audio engine to confirm the stop; if it doesn't, the sound card hangs,
+        and is restarted (see restartSoundCard). Returns false if that didn't help either, in which
+        case the recorded files are still kept. */
     bool finishNow (int timeoutMs = 2000);
 
     /** True from start() until the clips have been added (or the recording was abandoned). */
@@ -71,6 +72,14 @@ public:
 
     /** Creates the file for a take. (The tests pretend that the disk is full.) */
     std::function<std::unique_ptr<OutputFile> (const juce::File&)> openFile;
+
+    /** Stops the sound card and starts it again. For one that hangs: it never confirms that the
+        recording has stopped, but closing it ends the recording with what it has. */
+    std::function<void()> restartSoundCard;
+
+    /** A sound card that hasn't confirmed a stop after this long hangs. (It usually takes a few
+        milliseconds; the tests don't wait this long.) */
+    int hangsAfterMs = 2000;
 
     /** Checks on the engine now (the timer does this regularly; the tests call it directly). */
     void poll();
@@ -105,6 +114,7 @@ private:
     void finish (const RecordingStatus& status);
     void abandon (bool deleteFiles);
     void reportProblem (const juce::String& problem);
+    void endHangingSoundCard();
 
     Project& project;
     AudioEngine& engine;

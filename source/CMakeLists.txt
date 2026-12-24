@@ -220,6 +220,7 @@ add_library(aether_ui STATIC
     ui/NumberDragField.h
     ui/PianoRoll.cpp
     ui/PianoRoll.h
+    ui/SafeMenu.h
     ui/ShortcutList.cpp
     ui/ShortcutList.h
     ui/SynthEditor.cpp

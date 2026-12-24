@@ -4,6 +4,7 @@
 #include <array>
 #include <utility>
 
+#include "SafeMenu.h"
 #include "app/AppCommands.h"
 #include "model/TimelineEdits.h"
 
@@ -170,7 +171,7 @@ void TransportBar::showMetronomeMenu()
             settings.setValue (metronomeLevelKey, decibels);
         });
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&metronomeButton));
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withTargetComponent (&metronomeButton));
 }
 
 void TransportBar::showSignatureMenu()
@@ -206,7 +207,7 @@ void TransportBar::showSignatureMenu()
         menu.addSubMenu ("Change from bar " + juce::String (bar + 1) + " onwards", changeHere);
     }
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&signatureButton));
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withTargetComponent (&signatureButton));
 }
 
 void TransportBar::paint (juce::Graphics&)

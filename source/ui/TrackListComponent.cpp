@@ -3,6 +3,7 @@
 
 #include "EffectEditor.h"
 #include "MixerControls.h"
+#include "SafeMenu.h"
 #include "engine/SamplerLibrary.h"
 #include "dsp/Sampler.h"
 #include "dsp/DrumKit.h"
@@ -387,7 +388,7 @@ private:
         menu.addSeparator();
         const auto track = trackId;
         menu.addItem ("Show another setting...", [list, track] { if (list != nullptr) list->showAutomationMenu (track); });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+        ui::showMenuFor (owner, menu, juce::PopupMenu::Options().withTargetComponent (this));
     }
 
     struct Copied
@@ -419,6 +420,13 @@ TrackListComponent::TrackListComponent (const Theme& themeToUse, Project& projec
 TrackListComponent::~TrackListComponent()
 {
     tracksNode.removeListener (this);
+
+    // The song is closing, and the starter synth's settings with it.
+    if (instrumentPopUp != nullptr)
+    {
+        instrumentPopUp->setVisible (false);
+        instrumentPopUp->exitModalState (0);
+    }
 }
 
 void TrackListComponent::nodesChanged (const juce::ValueTree& parent)
@@ -657,7 +665,7 @@ void TrackListComponent::showAutomationMenu (const juce::String& trackId)
                 edit::showAutomationLane (proj, trackId, automation::Target::fromString (lane[ids::setting].toString()));
     });
     menu.addItem ("Hide all lanes", [&proj, trackId] { edit::hideAllAutomationLanes (proj, trackId); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 void TrackListComponent::selectTrack (const juce::String& trackId)
@@ -738,7 +746,7 @@ void TrackListComponent::showColourMenu (const juce::String& trackId)
         menu.addItem (item);
     }
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withMousePosition());
 }
 
 void TrackListComponent::showContextMenu (const juce::String& trackId)
@@ -907,7 +915,7 @@ void TrackListComponent::showContextMenu (const juce::String& trackId)
     menu.addItem (targets.size() > 1 ? "Delete " + juce::String (targets.size()) + " tracks (Delete)" : "Delete track (Delete)",
                   whenStillOpen ([targets] (TrackListComponent& list) { edit::deleteTracks (list.project, targets); }));
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withMousePosition());
 }
 
 void TrackListComponent::showInstrumentEditor (const juce::String& trackId, juce::Rectangle<int> screenArea)
@@ -922,7 +930,7 @@ void TrackListComponent::showInstrumentEditor (const juce::String& trackId, juce
     if ((type == dsp::synth::typeId || type == dsp::drumkit::typeId || type == dsp::sampler::typeId) && onOpenInstrument)
         onOpenInstrument (trackId);
     else
-        EffectEditor::show (theme, project, instrument[ids::id].toString(), screenArea);
+        instrumentPopUp = &EffectEditor::show (theme, project, instrument[ids::id].toString(), screenArea);
 }
 
 void TrackListComponent::dragStarted (const juce::String& trackId)

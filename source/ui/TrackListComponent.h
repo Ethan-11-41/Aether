@@ -151,6 +151,8 @@ private:
     juce::String selectedTrackId, anchorTrackId;
     juce::StringArray selectedIds;
 
+    juce::Component::SafePointer<juce::CallOutBox> instrumentPopUp;   // the starter synth's settings
+
     juce::String draggingTrackId;
     int dropIndex = -1;
     int fileDropRow = -1;

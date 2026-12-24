@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <set>
+#include <utility>
 
 #include "io/AudioImport.h"
 #include "model/TimelineEdits.h"
@@ -179,6 +180,8 @@ struct Recorder::Session
     double sampleRate = 48000.0;
     std::uint32_t completedAtStart = 0, interruptionsAtStart = 0;
     bool stopRequested = false;
+    double stopRequestedAt = 0.0;     // (juce::Time::getMillisecondCounterHiRes)
+    bool restartedSoundCard = false;
     int quietPolls = 0;               // polls in a row where it looked as if recording never started
 };
 
@@ -372,8 +375,11 @@ juce::String Recorder::start()
 
 void Recorder::stop()
 {
-    if (session != nullptr)
+    if (session != nullptr && ! session->stopRequested)
+    {
         session->stopRequested = true;
+        session->stopRequestedAt = juce::Time::getMillisecondCounterHiRes();
+    }
 
     engine.stop();
 }
@@ -397,7 +403,22 @@ bool Recorder::finishNow (int timeoutMs)
         juce::Thread::sleep (2);
     }
 
+    if (session != nullptr)
+        endHangingSoundCard();
+
+    for (int i = 0; i < 2 && session != nullptr; ++i)   // (twice in case it hung during the count-in)
+        poll();
+
     return session == nullptr;
+}
+
+void Recorder::endHangingSoundCard()
+{
+    if (! restartSoundCard || std::exchange (session->restartedSoundCard, true))
+        return;
+
+    juce::Logger::writeToLog ("The sound card doesn't respond: restarting it, to finish the recording");
+    restartSoundCard();
 }
 
 void Recorder::poll()
@@ -451,6 +472,9 @@ void Recorder::poll()
     // What can't be written is lost: stop now, rather than find out at the end of a long take.
     if (session->writer->hasFailed() && ! session->stopRequested)
         stop();
+
+    if (session->stopRequested && juce::Time::getMillisecondCounterHiRes() - session->stopRequestedAt > hangsAfterMs)
+        endHangingSoundCard();
 }
 
 void Recorder::finish (const RecordingStatus& status)

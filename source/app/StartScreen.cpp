@@ -5,6 +5,7 @@
 
 #include "io/ProjectFiles.h"
 #include "ui/AetherLookAndFeel.h"
+#include "ui/SafeMenu.h"
 
 namespace aether
 {
@@ -236,7 +237,7 @@ void StartScreen::listBoxItemClicked (int row, const juce::MouseEvent& e)
     menu.addItem ("Rename...", file.existsAsFile(), false, [this, file] { askToRename (file); });
     menu.addItem ("Remove from this list", [this, file] { recent.remove (file); refresh(); });
     menu.addItem ("Delete project...", file.existsAsFile(), false, [this, file] { askToDelete (file); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withMousePosition());
 }
 
 void StartScreen::askToRename (const juce::File& projectFile)

@@ -41,8 +41,9 @@ public:
     EffectEditor (const Theme& theme, Project& project, juce::String insertId);
     ~EffectEditor() override;
 
-    /** Shows the editor in a pop-up pointing at `area` (in screen coordinates). */
-    static void show (const Theme& theme, Project& project, const juce::String& insertId, juce::Rectangle<int> screenArea);
+    /** Shows the editor in a pop-up pointing at `area` (in screen coordinates). It closes itself,
+        except when the song does: then whoever opened it must close it. */
+    static juce::CallOutBox& show (const Theme& theme, Project& project, const juce::String& insertId, juce::Rectangle<int> screenArea);
 
     int getNumKnobs() const noexcept   { return (int) knobs.size(); }
 

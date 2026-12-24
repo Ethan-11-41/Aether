@@ -18,6 +18,7 @@
 #include "io/AudioImport.h"
 #include "model/ClipEdits.h"
 #include "model/EditCommands.h"
+#include "model/MidiClips.h"
 #include "model/Project.h"
 #include "model/Recording.h"
 
@@ -579,33 +580,33 @@ TEST_CASE ("A device that's plugged in again doesn't interrupt a recording", "[d
     CHECK (desk.inUse() == "Headphones");
 }
 
-TEST_CASE ("A microphone pulled out while recording: the take is kept, and plugged in again it records again", "[devices][unplugged][recording]")
+namespace
 {
     using namespace aether;
-    Desk::settings().clear();
-    Desk desk;
-    desk.choose ("Speakers", "USB Mic");
 
-    // The engine, a project and the recorder, connected as in the app.
-    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aether-unplug-test-" + juce::Uuid().toString());
-    folder.createDirectory();
-    const ProjectLocation location (folder.getChildFile ("Song.aether"));
-    Project project;
-    const auto vocals = edit::addTrack (project, TrackKind::audio, -1, true, "Vocals").getId();
-    edit::setArmed (project, { vocals }, true);
-    AudioEngine engine;
-    AudioFileCache cache;
-    desk.service->addAudioCallback (&engine);
-    desk.service->isRecording = [&engine] { return engine.getRecordingStatus().recording; };
+    /** The engine, a project and the recorder, connected to the desk's sound card as in the app. */
+    struct Studio
     {
-        TimelineSync sync (project, engine, cache, [&location] { return location; });
-        Recorder recorder (project, engine, sync, [&location] { return location; }, [] { return 0; },
-                           [&desk] { return desk.service->getNumInputChannels(); });
-        juce::StringArray clipIds, problems;
-        recorder.onFinished = [&clipIds] (const juce::StringArray& ids) { clipIds = ids; };
-        recorder.onProblem = [&problems] (const juce::String& problem) { problems.add (problem); };
+        explicit Studio (Desk& d) : desk (d)
+        {
+            folder.createDirectory();
+            vocals = edit::addTrack (project, TrackKind::audio, -1, true, "Vocals").getId();
+            edit::setArmed (project, { vocals }, true);
+            desk.service->addAudioCallback (&engine);
+            desk.service->isRecording = [this] { return engine.getRecordingStatus().recording; };
+            recorder.onFinished = [this] (const juce::StringArray& ids) { clipIds = ids; };
+            recorder.onProblem = [this] (const juce::String& problem) { problems.add (problem); };
+            recorder.restartSoundCard = [this] { desk.service->restartDevice(); };
+        }
 
-        const auto play = [&] (double seconds)
+        ~Studio()
+        {
+            desk.service->removeAudioCallback (&engine);
+            desk.service->isRecording = {};
+            folder.deleteRecursively();
+        }
+
+        void play (double seconds)
         {
             for (int left = (int) (seconds * 100.0); left > 0; --left)   // (blocks of 480 samples)
             {
@@ -614,28 +615,10 @@ TEST_CASE ("A microphone pulled out while recording: the take is kept, and plugg
                     device->runBlock (0.5f);
                 engine.collectGarbage();
             }
-        };
+        }
 
-        play (0.1);
-        REQUIRE (recorder.start().isEmpty());
-        play (2.0);
-        REQUIRE (engine.getRecordingStatus().recording);
-
-        // Out: it takes Windows a moment to say so (half a second of silence).
-        ++desk.type->getSockets().timesUnplugged["USB Mic"];
-        play (0.5);
-        desk.unplug ({ "USB Mic" });
-        play (0.1);
-        recorder.poll();
-
-        CHECK_FALSE (recorder.isActive());
-        REQUIRE (clipIds.size() == 1);
-        REQUIRE (problems.size() == 1);
-        CHECK (problems[0].contains ("What was recorded until then is kept"));
-        const auto clip = clips::findClip (project, clipIds[0]);
-        CHECK (std::abs ((double) clip.getDuration() / 48000.0 - 2.5) < 0.02);
-
-        const auto levelAt = [&] (const juce::String& clipId, double seconds)
+        /** What an audio clip's file holds, `seconds` after its start. */
+        float levelAt (const juce::String& clipId, double seconds) const
         {
             juce::WavAudioFormat wav;
             const auto file = resolveClipFile (location, clips::findClip (project, clipId).getFile());
@@ -644,31 +627,134 @@ TEST_CASE ("A microphone pulled out while recording: the take is kept, and plugg
             juce::AudioBuffer<float> sample (2, 1);
             reader->read (&sample, 0, 1, (juce::int64) (seconds * 48000.0), true, true);
             return sample.getSample (0, 0);
-        };
-        CHECK (levelAt (clipIds[0], 1.9) > 0.49f);
+        }
 
-        // Without a microphone, recording says so. The rest goes on.
-        CHECK (recorder.start().contains ("No microphone"));
-        engine.play();
-        play (0.1);
-        CHECK (engine.getTransportStatus().playing);
+        Desk& desk;
+        juce::File folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                .getChildFile ("aether-unplug-test-" + juce::Uuid().toString());
+        ProjectLocation location { folder.getChildFile ("Song.aether") };
+        Project project;
+        juce::String vocals;
+        AudioEngine engine;
+        AudioFileCache cache;
+        TimelineSync sync { project, engine, cache, [this] { return location; } };
+        Recorder recorder { project, engine, sync, [this] { return location; }, [] { return 0; },
+                            [this] { return desk.service->getNumInputChannels(); } };
+        juce::StringArray clipIds, problems;
+    };
+}
 
-        // In again: the next take has sound.
-        desk.plugIn ({}, { "USB Mic" });
-        engine.stop();
-        play (0.1);
-        problems.clear();
-        REQUIRE (recorder.start().isEmpty());
-        play (1.0);
-        recorder.stop();
-        play (0.02);
-        recorder.poll();
-        CHECK (problems.isEmpty());
-        REQUIRE (clipIds.size() == 1);
-        CHECK (levelAt (clipIds[0], 0.5) > 0.49f);
+TEST_CASE ("A microphone pulled out while recording: the take is kept, and plugged in again it records again", "[devices][unplugged][recording]")
+{
+    Desk::settings().clear();
+    Desk desk;
+    desk.choose ("Speakers", "USB Mic");
+    Studio studio (desk);
+    auto& recorder = studio.recorder;
+
+    studio.play (0.1);
+    REQUIRE (recorder.start().isEmpty());
+    studio.play (2.0);
+    REQUIRE (studio.engine.getRecordingStatus().recording);
+
+    // Out: it takes Windows a moment to say so (half a second of silence).
+    ++desk.type->getSockets().timesUnplugged["USB Mic"];
+    studio.play (0.5);
+    desk.unplug ({ "USB Mic" });
+    studio.play (0.1);
+    recorder.poll();
+
+    CHECK_FALSE (recorder.isActive());
+    REQUIRE (studio.clipIds.size() == 1);
+    REQUIRE (studio.problems.size() == 1);
+    CHECK (studio.problems[0].contains ("What was recorded until then is kept"));
+    const auto clip = clips::findClip (studio.project, studio.clipIds[0]);
+    CHECK (std::abs ((double) clip.getDuration() / 48000.0 - 2.5) < 0.02);
+    CHECK (studio.levelAt (studio.clipIds[0], 1.9) > 0.49f);
+
+    // Without a microphone, recording says so. The rest goes on.
+    CHECK (recorder.start().contains ("No microphone"));
+    studio.engine.play();
+    studio.play (0.1);
+    CHECK (studio.engine.getTransportStatus().playing);
+
+    // In again: the next take has sound.
+    desk.plugIn ({}, { "USB Mic" });
+    studio.engine.stop();
+    studio.play (0.1);
+    studio.problems.clear();
+    REQUIRE (recorder.start().isEmpty());
+    studio.play (1.0);
+    recorder.stop();
+    studio.play (0.02);
+    recorder.poll();
+    CHECK (studio.problems.isEmpty());
+    REQUIRE (studio.clipIds.size() == 1);
+    CHECK (studio.levelAt (studio.clipIds[0], 0.5) > 0.49f);
+}
+
+TEST_CASE ("A sound card that hangs while recording is restarted, and the take is kept", "[devices][recording]")
+{
+    Desk::settings().clear();
+    Desk desk;
+    desk.choose ("Speakers", "USB Mic");
+    Studio studio (desk);
+    auto& recorder = studio.recorder;
+
+    // Singing and playing at the same time.
+    const auto keys = edit::addTrack (studio.project, TrackKind::midi, -1, true, "Keys").getId();
+    edit::setArmed (studio.project, { studio.vocals, keys }, true);
+    studio.play (0.1);
+    REQUIRE (recorder.start().isEmpty());
+    studio.play (1.0);
+    studio.engine.handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+    studio.play (0.5);
+    studio.engine.handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOff (1, 60));
+    studio.play (0.5);
+
+    // It hangs: no more blocks, and nobody says that it stopped.
+    const auto opened = desk.type->getSockets().timesOpened;
+
+    SECTION ("when the song is closed")
+    {
+        CHECK (recorder.finishNow (50));
     }
-    desk.service->removeAudioCallback (&engine);
-    folder.deleteRecursively();
+
+    SECTION ("when Stop is pressed")
+    {
+        recorder.hangsAfterMs = 100;
+        recorder.poll();
+        CHECK (desk.type->getSockets().timesOpened == opened);   // (it may only be slow, as long as nobody stops it)
+        recorder.stop();
+        recorder.poll();
+        CHECK (recorder.isActive());
+        juce::Thread::sleep (120);
+        recorder.poll();
+        recorder.poll();
+    }
+
+    CHECK (desk.type->getSockets().timesOpened == opened + 1);
+    CHECK_FALSE (recorder.isActive());
+    REQUIRE (studio.clipIds.size() == 2);
+    REQUIRE (studio.problems.size() == 1);
+    CHECK (studio.problems[0].contains ("What was recorded until then is kept"));
+
+    for (const auto& id : studio.clipIds)
+    {
+        const auto clip = clips::findClip (studio.project, id);
+
+        if (clip.isMidi())
+            CHECK (midi::audibleNotes (clip).size() == 1);
+        else
+            CHECK (studio.levelAt (id, 1.9) > 0.49f);
+    }
+
+    // And it works again.
+    desk.settle();
+    CHECK (desk.inUse() == "Speakers, USB Mic");
+    studio.engine.play();
+    studio.play (0.1);
+    CHECK (studio.engine.getTransportStatus().playing);
 }
 
 TEST_CASE ("A device that isn't ready at once is tried again, but not for ever", "[devices][unplugged]")

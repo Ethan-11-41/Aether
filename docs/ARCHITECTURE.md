@@ -156,6 +156,8 @@ Separate process:   plug-in scanner
   as is plugged in (other speakers if need be, but never another microphone), and stay ready to go
   back. What was chosen stays the saved setting meanwhile. The engine ends a recording when its
   device stops (`AudioEngine::audioDeviceStopped`), and `Recorder` keeps the take and explains it.
+  A device that hangs never says so: if a stop isn't confirmed within two seconds, `Recorder` has it
+  restarted (`AudioDeviceService::restartDevice`), which ends the recording in the same way.
   The tests' pretend devices die when they're unplugged, as the real ones do (`FakeSockets`).
 - Each track remembers which keys, pedal and pitch bend are held on it (`HeldLive`), so it still
   hears them let go after another track is selected (0.18.1). Stop, when nothing plays, releases
@@ -349,6 +351,8 @@ Separate process:   plug-in scanner
   "Advanced" toggles.
 - All commands are registered in one place, which provides menus, keyboard shortcuts, tooltips
   that show the shortcut, and (M27) a shortcut editor.
+- Pop-up menus are shown with `ui::showMenuFor` (`ui/SafeMenu.h`), so a choice does nothing once
+  the song it belongs to is closed: JUCE carries out a choice a moment after the click (0.18.1).
 
 ## Code layout
 

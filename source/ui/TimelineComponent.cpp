@@ -6,6 +6,7 @@
 #include <limits>
 #include <utility>
 
+#include "SafeMenu.h"
 #include "io/AudioImport.h"
 #include "io/FileTypes.h"
 #include "io/MidiImport.h"
@@ -91,7 +92,7 @@ public:
                 break;
 
             if (bar % labelEvery == 0)
-                g.drawText (juce::String (bar + 1), x + 4, numbers.getY() + 2, 60, numbers.getHeight() - 4,
+                g.drawText (juce::String (bar + 1), x + 4, numbers.getY() + 2, 60, std::max (0, numbers.getHeight() - 4),
                             juce::Justification::centredLeft, false);
         }
 
@@ -283,7 +284,7 @@ public:
         }
 
         if (menu.getNumItems() > 0)
-            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+            ui::showMenuFor (owner, menu, juce::PopupMenu::Options().withMousePosition());
     }
 
 private:
@@ -508,7 +509,7 @@ private:
             menu.addItem ("Add a tempo change here", [&proj, tick, bpm] { edit::addTempoChange (proj, tick, bpm); });
         }
 
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        ui::showMenuFor (owner, menu, juce::PopupMenu::Options().withMousePosition());
     }
 
     void askForTempo (int index)
@@ -723,13 +724,13 @@ public:
                 {
                     edit::removeWarpMarker (proj, id, index);
                 });
-                menu.showMenuAsync (menuOptions());
+                ui::showMenuFor (owner, menu, juce::PopupMenu::Options().withMousePosition());
             }
             else if (hit.zone != Zone::none)
             {
                 if (! owner.selectedClips.contains (hit.clip.getId()))
                     owner.setSelection ({ hit.clip.getId() });
-                buildClipMenu (hit.clip, owner.view.xToTick (e.x)).showMenuAsync (menuOptions());
+                ui::showMenuFor (owner, buildClipMenu (hit.clip, owner.view.xToTick (e.x)), juce::PopupMenu::Options().withMousePosition());
             }
             else
             {
@@ -1029,12 +1030,6 @@ private:
         }
 
         edit::addWarpMarker (owner.project, clip.getId(), sample);
-    }
-
-    juce::PopupMenu::Options menuOptions()
-    {
-        // (Nothing happens if the song is closed while the menu is open.)
-        return juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this);
     }
 
     /** The clips a choice in a clip's menu is for: the selected ones that fit, if it's one of
@@ -1669,7 +1664,7 @@ private:
 
         menu.addSeparator();
         menu.addSubMenu ("Add a sound effect here", effects);
-        menu.showMenuAsync (menuOptions());
+        ui::showMenuFor (owner, menu, juce::PopupMenu::Options().withMousePosition());
     }
 
     /** Asks for a number (a small window), then calls `apply` with it. */

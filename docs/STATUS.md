@@ -15,7 +15,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Sample rate and buffer size choice, remembered between runs | ✅ | |
 | Latency display (buffer, input, output, round trip) | ✅ | Driver figures, plus the measured round trip (since 0.6.0). |
 | Going back to the last working setting when a device fails to open | ✅ | Added in 0.1.1. Since 0.9.0 only Aether's own explanation appears (JUCE's error pop-up was part of its standard panel). |
-| Microphones, headphones and sound cards that are unplugged and come back (0.18.1) | 🟡 | Aether carries on with what's left, goes back to them by itself, and ends (and keeps) a recording if its microphone goes. Tested with pretend devices that behave like Windows' real ones; checked by hand with a real one (see the M17 checklist). ASIO drivers don't say when a device comes back: choose it again in the Audio settings. |
+| Microphones, headphones and sound cards that are unplugged and come back (0.18.1) | 🟡 | Aether carries on with what's left, goes back to them by itself, and ends (and keeps) a recording if its microphone goes. A sound card that hangs while recording is restarted, and the take kept. Tested with pretend devices that behave like Windows' real ones; checked by hand with a real one (see the M17 checklist). ASIO drivers don't say when a device comes back: choose it again in the Audio settings. |
 | Exclusive Mode with a built-in microphone | 🟡 | Fails on the first test PC. Since 0.2.2 the message shows the exact Windows error, to find out why. Use "Windows Audio" meanwhile. |
 | Log file (Help > Open log folder) | ✅ | Added in 0.2.2. |
 | Aether's own beginner-friendly device settings panel | ✅ | Since 0.9.0 (M8). |

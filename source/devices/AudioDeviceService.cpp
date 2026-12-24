@@ -326,6 +326,15 @@ void AudioDeviceService::changeListenerCallback (juce::ChangeBroadcaster*)
     handleDeviceChange();
 }
 
+void AudioDeviceService::restartDevice()
+{
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+        return;
+
+    deviceManager.closeAudioDevice();
+    deviceManager.restartLastAudioDevice();
+}
+
 bool AudioDeviceService::isPluggedIn (const juce::String& typeName, const juce::String& deviceName, bool isInput) const
 {
     if (deviceName.isEmpty())

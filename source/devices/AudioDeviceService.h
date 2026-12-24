@@ -122,6 +122,9 @@ public:
     /** The name of the current driver type, e.g. "Windows Audio (Exclusive Mode)". */
     juce::String getCurrentDeviceTypeName() const   { return deviceManager.getCurrentAudioDeviceType(); }
 
+    /** Closes the device and opens it again: for one that hangs. */
+    void restartDevice();
+
     /** The error from opening a device at start-up, or empty if it worked. */
     juce::String getStartupError() const            { return startupError; }
 

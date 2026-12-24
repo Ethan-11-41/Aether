@@ -3,6 +3,8 @@
 
 #include <cmath>
 
+#include "SafeMenu.h"
+
 namespace aether::ui
 {
 
@@ -447,7 +449,7 @@ void AutomationLaneArea::showMenu (const LaneInfo& info, Hit hit, Tick tick)
     menu.addItem ("Clear all points", ! points.empty(), false, [&proj, laneId] { edit::clearAutomationLane (proj, laneId); });
     menu.addItem ("Hide this lane", [&proj, laneId] { edit::hideAutomationLane (proj, laneId); });
     menu.addItem ("Remove the lane and its points", [&proj, laneId] { edit::removeAutomationLane (proj, laneId); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    ui::showMenuFor (*this, menu, juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 } // namespace aether::ui
