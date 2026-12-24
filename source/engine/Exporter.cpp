@@ -2,6 +2,7 @@
 #include "Exporter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <random>
@@ -219,7 +220,9 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
         snapshot = build ([&renderCache] (const StretchJob& job) { return renderCache.find (job); });
     }
 
-    snapshot->loopEnabled = false;   // play straight through
+    snapshot->loopEnabled = false;     // play straight through,
+    snapshot->contentEnd = endSample;  // and nothing after it (not even in effects that listen ahead)
+    const auto lead = snapshot->longestLead;
 
     // A private engine, playing the song from the start of the range.
 
@@ -232,6 +235,14 @@ juce::Result renderProject (const Project& project, const ProjectLocation& locat
 
     output.setSize (2, length, false, true);
     output.clear();
+
+    // With effects that listen ahead, the song starts a moment later: that's left out.
+    for (int left = lead; left > 0; left -= blockSize)
+    {
+        std::array<float, blockSize> l {}, r {};
+        float* outputs[] = { l.data(), r.data() };
+        engine.process (nullptr, 0, outputs, 2, std::min (blockSize, left));
+    }
 
     for (int done = 0; done < length; done += blockSize)
     {

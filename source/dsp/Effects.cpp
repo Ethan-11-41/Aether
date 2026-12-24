@@ -15,6 +15,7 @@
 #include "ColourEffects.h"
 #include "Dynamics.h"
 #include "Eq.h"
+#include "PitchCorrection.h"
 #include "Presets.h"
 #include "SpaceEffects.h"
 
@@ -484,6 +485,7 @@ std::unique_ptr<Effect> createEffect (const juce::String& typeId)
     if (typeId == chorus::typeId)      return chorus::create();
     if (typeId == saturation::typeId)  return saturation::create();
     if (typeId == filter::typeId)      return filter::create();
+    if (typeId == pitchcorrection::typeId)  return pitchcorrection::create();
     return nullptr;
 }
 

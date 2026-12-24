@@ -35,6 +35,7 @@ add_executable(aether_tests
     unit/EffectViewTests.cpp
     unit/NoteEditTests.cpp
     unit/PerformanceTests.cpp
+    unit/PitchCorrectionTests.cpp
     unit/PianoRollTests.cpp
     unit/ProjectFileTests.cpp
     unit/ProjectModelTests.cpp
@@ -49,6 +50,7 @@ add_executable(aether_tests
     unit/ShortcutListTests.cpp
     unit/SoundEffectTests.cpp
     unit/SpscQueueTests.cpp
+    unit/StayingInTimeTests.cpp
     unit/SynthEditorTests.cpp
     unit/SynthTests.cpp
     unit/StretchPlaybackTests.cpp
@@ -56,6 +58,7 @@ add_executable(aether_tests
     unit/TempoDetectTests.cpp
     unit/TempoMapTests.cpp
     unit/TestToneGeneratorTests.cpp
+    unit/TestVoice.h
     unit/TimelineClipTests.cpp
     unit/TimelineEditTests.cpp
     unit/TimelineViewTests.cpp

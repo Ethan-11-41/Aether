@@ -14,6 +14,7 @@
 #include "model/MidiClips.h"
 #include "model/Automation.h"
 #include "model/Mixer.h"
+#include "model/Scales.h"
 #include "model/TimelineEdits.h"
 #include "model/Warp.h"
 
@@ -34,16 +35,23 @@ namespace
             if (type == nullptr)
                 continue;   // an effect this version doesn't know: skipped (and kept in the file)
 
+            const auto insertId = insert[ids::id].toString();
             InsertPlayback playback;
-            playback.effect = resources.effect (insert[ids::id].toString(), typeId, sampleRate);
+            playback.effect = resources.effect (insertId, typeId, sampleRate);
             playback.bypassed = (bool) insert[ids::bypass];
-            playback.state = resources.insertState (insert[ids::id].toString(), ! playback.bypassed);
+            playback.state = resources.insertState (insertId, ! playback.bypassed, sampleRate);
 
             for (size_t i = 0; i < type->parameters.size() && i < playback.parameters.size(); ++i)
                 playback.parameters[i] = mixer::getInsertParameter (insert, type->parameters[i].id);
 
             if (playback.effect != nullptr)
             {
+                playback.latency = playback.effect->getLatencySamples();
+
+                if (playback.latency > 0)
+                    playback.dry = resources.delay ("insert:" + insertId, playback.latency, sampleRate);
+
+                channel.lead += playback.latency;
                 channel.inserts.push_back (std::move (playback));
                 if (insertIds != nullptr)
                     insertIds->add (insert[ids::id].toString());
@@ -445,6 +453,57 @@ namespace
     }
 }
 
+namespace
+{
+    /** The ids of a channel in the snapshot and of its sends (in the snapshot's order). */
+    struct ChannelIds
+    {
+        juce::String channel;
+        juce::StringArray sends;
+    };
+
+    /** Works out how far ahead each channel plays, so that everything is heard at its own time
+        whatever effects it goes through (docs/ARCHITECTURE.md, "Staying in time"). So far each
+        channel's `lead` is that of its own effects. */
+    void keepInTime (TimelineSnapshot& snapshot, const std::vector<ChannelIds>& ids, MixerResources& resources)
+    {
+        const auto leadOf = [&snapshot] (int destination)
+        {
+            return destination >= 0 ? snapshot.tracks[(size_t) destination].lead : snapshot.master.lead;
+        };
+
+        snapshot.longestLead = snapshot.master.lead;
+
+        // Backwards: what a channel plays into comes after it in the list.
+        for (auto i = snapshot.tracks.size(); i-- > 0;)
+        {
+            auto& channel = snapshot.tracks[i];
+            channel.mixLead = leadOf (channel.destination);
+
+            for (const auto& send : channel.sends)
+                channel.mixLead = std::max (channel.mixLead, leadOf (send.destination));
+
+            channel.lead += channel.mixLead;
+            snapshot.longestLead = std::max (snapshot.longestLead, channel.lead);
+
+            // Where it plays into something with less of a lead than the rest, it's held back.
+            channel.outputDelay = channel.mixLead - leadOf (channel.destination);
+
+            if (channel.outputDelay > 0)
+                channel.outputLine = resources.delay ("output:" + ids[i].channel, channel.outputDelay, snapshot.sampleRate);
+
+            for (size_t s = 0; s < channel.sends.size(); ++s)
+            {
+                auto& send = channel.sends[s];
+                send.delay = channel.mixLead - leadOf (send.destination);
+
+                if (send.delay > 0)
+                    send.line = resources.delay ("send:" + ids[i].sends[(int) s], send.delay, snapshot.sampleRate);
+            }
+        }
+    }
+}
+
 std::unique_ptr<TimelineSnapshot> buildTimelineSnapshot (const Project& project, double sampleRate, const AudioResolver& resolver,
                                                          MixerResources* resources, const juce::String& focusedTrackId,
                                                          const PartLoop& partLoop, const juce::File& projectFolder,
@@ -459,6 +518,8 @@ std::unique_ptr<TimelineSnapshot> buildTimelineSnapshot (const Project& project,
     snapshot->loopStart = looping ? partLoop.start : loop.start;
     snapshot->loopEnd = looping ? partLoop.end : loop.end;
     snapshot->sampleRate = sampleRate;
+    snapshot->songKey = juce::jlimit (0, 11, (int) project.getState()[ids::songKey]);
+    snapshot->songScale = scales::find (project.getState()[ids::scale].toString()).notes;
 
     // Playing one part on its own: that track is heard as if it were the only one soloed, the
     // others not. (The part being played is heard even if its track is muted.)
@@ -514,6 +575,7 @@ std::unique_ptr<TimelineSnapshot> buildTimelineSnapshot (const Project& project,
         position[(size_t) routes.order[i]] = (int) i;
 
     snapshot->tracks.reserve ((size_t) n);
+    std::vector<ChannelIds> channelIds;
 
     for (const auto t : routes.order)
     {
@@ -574,12 +636,15 @@ std::unique_ptr<TimelineSnapshot> buildTimelineSnapshot (const Project& project,
         addAutomation (channel, project, *snapshot, track, sampleRate, sendIds, insertIds);
 
         snapshot->tracks.push_back (std::move (channel));
+        channelIds.push_back ({ track.getId(), sendIds });
     }
 
     snapshot->master = TrackPlayback (res.channel (mixer::masterId));
     const auto masterVolume = mixer::dbToGain (mixer::getVolumeDb (project, mixer::masterId));
     snapshot->master.leftGain = snapshot->master.rightGain = masterVolume;
     addInserts (snapshot->master, project, mixer::masterId, sampleRate, res);
+
+    keepInTime (*snapshot, channelIds, res);
 
     res.endBuild();
     return snapshot;

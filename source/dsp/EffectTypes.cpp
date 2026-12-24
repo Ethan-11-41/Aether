@@ -4,6 +4,7 @@
 #include "ColourEffects.h"
 #include "Dynamics.h"
 #include "Eq.h"
+#include "PitchCorrection.h"
 #include "SpaceEffects.h"
 #include "DrumKit.h"
 #include "Sampler.h"
@@ -83,6 +84,9 @@ const std::vector<EffectType>& effectTypes()
             list.push_back (std::move (t));
         };
 
+        effect (pitchcorrection::typeId, "Pitch correction",
+                "Moves a voice to the notes of the song's key: a gentle touch-up, the robotic \"auto-tune\" sound, or a harmony. For one voice at a time.",
+                pitchcorrection::parameters(), pitchcorrection::presets());
         effect (eq::typeId, "EQ", "Turns frequency ranges up or down: less mud, more clarity, more or less bass and treble.",
                 eq::parameters(), eq::presets());
         effect (compressor::typeId, "Compressor", "Turns the loud parts down so it sits evenly in the mix, then brings it all back up.",

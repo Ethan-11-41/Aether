@@ -202,12 +202,48 @@ private:
     static constexpr int maxNoteEvents = 1024;     // note events per channel per chunk
     static constexpr int maxSegments = 32;         // pieces of a chunk between loop jumps
 
-    /** A part of a chunk the transport played continuously: timeline [from, to) at `offset`. */
+    /** A part of a chunk that is played continuously: timeline [from, to) at `offset`. */
     struct Segment
     {
         std::int64_t from = 0, to = 0;
         int offset = 0;
-        bool afterJump = false;        // the playhead jumped (loop) just before this
+        bool afterJump = false;        // the way jumped (loop) just before this
+        std::int64_t index = 0;        // how far along the way `from` is (see Way)
+    };
+
+    /** The way the playhead takes from the start of the current chunk on, round the loop. Channels
+        whose effects listen ahead play their clips further along it (TrackPlayback::lead), so that
+        everything is heard when the playhead gets there. */
+    struct Way
+    {
+        std::int64_t from = 0;         // where the playhead is at the start of the chunk
+        std::int64_t index = 0;        // how far it has come since it started, or was moved
+        int wait = 0;                  // samples until it moves on (it may be longer than the chunk)
+        bool going = false;            // the transport plays, or is about to
+        bool jumped = false;           // it jumped to the loop's start just before the chunk
+        bool looping = false;
+        std::int64_t loopStart = 0, loopEnd = 0;
+
+        /** Where the playhead gets after playing `ahead` samples more. */
+        std::int64_t positionAt (std::int64_t ahead) const noexcept AETHER_NONBLOCKING
+        {
+            const auto straight = from + ahead;
+            return ! looping || from >= loopEnd || straight < loopEnd ? straight
+                                                                      : loopStart + (straight - loopEnd) % (loopEnd - loopStart);
+        }
+
+        /** The moment of the song at the start of the chunk for sound that's heard `lead` samples later. */
+        std::int64_t momentFor (int lead) const noexcept AETHER_NONBLOCKING
+        {
+            return going && lead > wait ? positionAt (lead - wait) : from;
+        }
+    };
+
+    /** What a track plays in a chunk: `count` samples from `offset` on, `ahead` of the playhead. */
+    struct Part
+    {
+        std::int64_t ahead = 0;
+        int offset = 0, count = 0;
     };
 
     struct LiveEvent
@@ -229,17 +265,23 @@ private:
     void stopRecording() noexcept AETHER_NONBLOCKING;
     void collectLiveMidi (int numSamples) noexcept AETHER_NONBLOCKING;
     void applyMidiFades (const TrackPlayback& track, int numSamples, bool playedLive) noexcept AETHER_NONBLOCKING;
-    void playInstruments (const TimelineSnapshot& timeline, int chunkStart, int numSamples) noexcept AETHER_NONBLOCKING;
+    void playTracks (const TimelineSnapshot& timeline, int chunkStart, int numSamples) noexcept AETHER_NONBLOCKING;
+    void playClips (const TimelineSnapshot& timeline, const TrackPlayback& track, const Part& part) noexcept AETHER_NONBLOCKING;
+    void playInstrument (const TimelineSnapshot& timeline, const TrackPlayback& track, const Part& part,
+                         int chunkStart, int numSamples) noexcept AETHER_NONBLOCKING;
     void recordMidi (int chunkStart, int recordFrom, int numSamples, std::int64_t recordBase) noexcept AETHER_NONBLOCKING;
     void rememberLiveMidi (int untilOffset) noexcept AETHER_NONBLOCKING;
     void recordHeldMidi (int startOffset) noexcept AETHER_NONBLOCKING;
     void monitorInputs (const TimelineSnapshot& timeline, const float* const* inputs, int numInputs, int numSamples) noexcept AETHER_NONBLOCKING;
+    void startPlaying (const TimelineSnapshot& timeline) noexcept AETHER_NONBLOCKING;
     void startCountIn (const TimelineSnapshot& timeline) noexcept AETHER_NONBLOCKING;
-    int runCountIn (int numSamples) noexcept AETHER_NONBLOCKING;
+    std::int64_t countInLength() const noexcept AETHER_NONBLOCKING   { return std::llround (countInTotalBeats * countInSamplesPerBeat); }
+    int runCountIn (int blockOffset, int numSamples) noexcept AETHER_NONBLOCKING;
     void runPlayback (const TimelineSnapshot& timeline, int blockOffset, int numSamples) noexcept AETHER_NONBLOCKING;
+    void findSegments (std::int64_t ahead, int blockOffset, int numSamples, std::int64_t contentEnd) noexcept AETHER_NONBLOCKING;
     void clickBeats (const TempoMap& tempo, std::int64_t fromSample, std::int64_t toSample, int blockOffset) noexcept AETHER_NONBLOCKING;
-    void renderClips (const TimelineSnapshot& timeline, std::int64_t fromSample, std::int64_t toSample,
-                      int blockOffset) noexcept AETHER_NONBLOCKING;
+    static void renderClips (const TrackPlayback& track, std::int64_t fromSample, std::int64_t toSample,
+                             int blockOffset, float gain, float gainStep) noexcept AETHER_NONBLOCKING;
     void mixChannels (const TimelineSnapshot& timeline, float* const* outputs, int numOutputs, int numSamples) noexcept AETHER_NONBLOCKING;
     /** Runs one effect on a channel's sound (with these settings: automation may have changed
         them), fading in or out when it's switched on or off. */
@@ -256,6 +298,7 @@ private:
     double sampleRate = 48000.0;
     std::atomic<double> currentRate { 0.0 };
     int rampSamples = 480;                    // how long volume/mute changes take to fade (10 ms)
+    int skipFadeLength() const noexcept AETHER_NONBLOCKING   { return std::max (1, rampSamples / 2); }
 
     // Shared with the UI thread
     rt::SnapshotExchange<TimelineSnapshot> timelineExchange;
@@ -294,8 +337,13 @@ private:
     std::int64_t recordedFrames = 0;
     bool stopClipNotes = false;               // playback stopped or jumped: release clip notes
     bool releaseNotes = false;                // silence every instrument
-    std::array<Segment, maxSegments> segments {};
+    std::array<Segment, maxSegments> segments {};   // what the track being worked on plays in this chunk (see findSegments)
     int numSegments = 0;
+    Way way;
+    std::uint32_t run = 0;                    // goes up each time the playhead starts or is moved
+    std::int64_t playedSoFar = 0;             // how far it has come since
+    int startWait = 0;                        // samples until it starts to move (see TimelineSnapshot::longestLead)
+    bool jumpedAtEnd = false;                 // the last chunk ended with a jump to the loop's start
     std::array<LiveEvent, maxLiveEvents> liveEvents {};
     int numLiveEvents = 0;
 
@@ -313,8 +361,8 @@ private:
     std::int64_t liveClock = 0;                       // samples processed before this block
     std::array<dsp::NoteEvent, maxNoteEvents> noteEvents {};
     std::int64_t positionSamples = 0;   // the playhead, in samples from the start of the timeline
-    std::int64_t automationSample = 0;                              // where automation is read this chunk (the playhead at its start)
     dsp::EffectParameterValues automatedInstrumentParameters {};   // an instrument's automated settings (kept here, not on the stack)
+    std::array<float, mixChunkSize> delayedLeft {}, delayedRight {};   // what goes on through a delay (see TrackPlayback::outputLine)
     double countInSamplesPerBeat = 0.0;
     int countInTotalBeats = 0, countInBeatsPerBar = 4;
     std::int64_t countInElapsed = 0;

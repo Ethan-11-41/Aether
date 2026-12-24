@@ -10,6 +10,7 @@ void MixerResources::beginBuild()
     for (auto& [id, entry] : sends)    entry.used = false;
     for (auto& [id, entry] : effects)  entry.used = false;
     for (auto& [id, entry] : insertStates) entry.used = false;
+    for (auto& [id, entry] : delays) entry.used = false;
     for (auto& [id, entry] : instruments) entry.used = false;
     for (auto& [id, entry] : sampleMaps) entry.used = false;
 }
@@ -27,12 +28,13 @@ void MixerResources::endBuild()
     dropUnused (sends);
     dropUnused (effects);
     dropUnused (insertStates);
+    dropUnused (delays);
     dropUnused (instruments);
     dropUnused (sampleMaps);
     builtOnce = true;
 }
 
-std::shared_ptr<InsertState> MixerResources::insertState (const juce::String& insertId, bool on)
+std::shared_ptr<InsertState> MixerResources::insertState (const juce::String& insertId, bool on, double sampleRate)
 {
     auto& entry = insertStates[insertId];
 
@@ -40,6 +42,23 @@ std::shared_ptr<InsertState> MixerResources::insertState (const juce::String& in
     {
         entry.object = std::make_shared<InsertState>();
         entry.object->amount = builtOnce || ! on ? 0.0f : 1.0f;
+        entry.object->softStart = builtOnce ? InsertState::softStartLength (sampleRate) : 0;
+    }
+
+    entry.used = true;
+    return entry.object;
+}
+
+std::shared_ptr<SteadyDelay> MixerResources::delay (const juce::String& id, int samples, double sampleRate)
+{
+    auto& entry = delays[id];
+
+    if (entry.object == nullptr || entry.sampleRate != sampleRate || entry.object->getLongestDelay() < samples)
+    {
+        // (Room for more, so that adding another effect only changes the delay.)
+        const auto longest = std::max (samples * 2, (int) (0.1 * sampleRate));
+        entry.object = std::make_shared<SteadyDelay> (longest, sampleRate, builtOnce);
+        entry.sampleRate = sampleRate;
     }
 
     entry.used = true;

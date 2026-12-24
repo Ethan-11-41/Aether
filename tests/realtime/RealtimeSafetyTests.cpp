@@ -229,6 +229,104 @@ TEST_CASE ("The mixer, buses, sends and effects are real-time safe", "[realtime]
     SUCCEED ("no real-time violations");
 }
 
+TEST_CASE ("Effects that listen ahead are real-time safe, also when they come and go while it plays", "[realtime]")
+{
+    using namespace aether;
+    Project project;
+    const auto voice = edit::addTrack (project, TrackKind::audio).getId();
+    const auto keys = edit::addTrack (project, TrackKind::midi).getId();
+    const auto group = edit::addTrack (project, TrackKind::bus).getId();
+    const auto fx = edit::addTrack (project, TrackKind::bus).getId();
+
+    edit::addAudioClip (project, voice, { "Audio/a.wav", "a", 48000.0, 96000 }, 0);
+    std::vector<NoteData> notes;
+    for (int i = 0; i < 32; ++i)
+        notes.push_back ({ 60 + i % 12, 100, i * ticksPerQuarter / 8, ticksPerQuarter / 6 });
+    const auto clip = edit::addMidiClip (project, keys, "x", 0, 4 * ticksPerQuarter, notes);
+    clips::findClip (project, clip).getState().setProperty (ids::fadeOut, (juce::int64) ticksPerQuarter, nullptr);
+
+    edit::setOutput (project, { voice, keys }, group);
+    edit::addSend (project, voice, fx);
+    edit::setSendPreFader (project, edit::addSend (project, keys, fx), true);
+    const auto tuning = edit::addInsert (project, voice, "pitch");
+    edit::addInsert (project, fx, "reverb");
+    edit::addInsert (project, mixer::masterId, "limiter");
+    edit::setMonitoring (project, { voice }, true);
+
+    for (const auto* setting : { "speed", "transpose", "character", "amount", "mix" })
+    {
+        const auto target = automation::Target::effect (tuning, setting);
+        const auto lane = edit::showAutomationLane (project, voice, target);
+        const auto range = *automation::rangeOf (project, voice, target);
+        for (int i = 0; i < 8; ++i)
+            edit::addAutomationPoint (project, lane, i * ticksPerQuarter / 2, range.fromPosition ((float) (i % 4) / 3.0f));
+    }
+
+    edit::setLoopRange (project, ticksPerQuarter / 2, 3 * ticksPerQuarter);
+    edit::setLoopEnabled (project, true);
+
+    // Something like a voice: a buzz that glides about.
+    auto audio = std::make_shared<AudioData>();
+    audio->sampleRate = 48000.0;
+    audio->samples.setSize (1, 96000);
+    double phase = 0.0;
+    for (int i = 0; i < 96000; ++i)
+    {
+        phase += 180.0 * (1.0 + 0.3 * std::sin (i * 0.0001)) / 48000.0;
+        phase -= std::floor (phase);
+        audio->samples.setSample (0, i, (float) (0.4 * std::exp (-6.0 * phase) - 0.05));
+    }
+
+    AudioEngine engine;
+    engine.prepare (48000.0, 2048);
+    MixerResources resources;
+    auto resolver = [audio] (const juce::String&) { return audio; };
+    engine.setTimeline (buildTimelineSnapshot (project, 48000.0, resolver, &resources));
+    engine.setMetronomeEnabled (true);
+    engine.play();
+
+    std::vector<float> left (2048), right (2048), in (2048, 0.01f);
+    float* outputs[] = { left.data(), right.data() };
+    const float* inputs[] = { in.data() };
+    juce::StringArray extra;
+
+    for (int block = 0; block < 600; ++block)
+    {
+        if (block % 30 == 20)
+        {
+            // Another one on this channel or that, gone again later.
+            const juce::String channels[] = { keys, group, fx, mixer::masterId, voice };
+
+            if (extra.size() > 2)
+            {
+                edit::removeInsert (project, extra[0]);
+                extra.remove (0);
+            }
+
+            extra.add (edit::addInsert (project, channels[(block / 30) % 5], block % 60 == 20 ? "pitch" : "limiter"));
+            edit::setInsertBypassed (project, tuning, block % 90 == 20);
+            engine.setTimeline (buildTimelineSnapshot (project, 48000.0, resolver, &resources));
+            engine.collectGarbage();
+        }
+
+        if (block % 100 == 50)
+            engine.locate (block * ticksPerQuarter / 300);
+
+        if (block % 150 == 80)
+        {
+            engine.stop();
+            engine.setCountInBars (block % 300 == 80 ? 1 : 0);
+            engine.play();
+        }
+
+        engine.process (inputs, 1, outputs, 2, 1 + (block * 37) % 2048);
+        REQUIRE (std::all_of (left.begin(), left.end(), [] (float x) { return std::isfinite (x); }));
+    }
+
+    engine.collectGarbage();
+    SUCCEED ("no real-time violations");
+}
+
 TEST_CASE ("Recording, monitoring and latency measurement are real-time safe", "[realtime]")
 {
     using namespace aether;

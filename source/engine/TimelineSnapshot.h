@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <vector>
 
 #include "AudioFileCache.h"
 #include "RecordingRing.h"
+#include "SteadyDelay.h"
 #include "dsp/Effect.h"
 #include "dsp/Instrument.h"
 #include "model/Automation.h"
@@ -106,6 +108,18 @@ struct ChannelState
 
     HeldLive held;   // audio thread only
 
+    /** How far this channel's clips and notes have been played, along the playhead's way since it
+        last started or was moved (audio thread only; see AudioEngine::Way). */
+    struct Played
+    {
+        std::uint32_t run = 0;               // which start that was
+        std::int64_t until = 0;              // where the last chunk ended
+        std::int64_t notesUntil = 0;         // up to where every note has been started
+        std::int64_t skipped = 0;            // after a skip ahead (its lead grew): how far...
+        int fadeLeft = 0;                    // ...and how much of the crossfade is left
+    };
+    Played played;
+
     /** Highest level (linear) per side since the UI last asked. */
     std::array<std::atomic<float>, 2> peaks {};
 
@@ -124,6 +138,8 @@ struct SendState
 struct InsertState
 {
     float amount = 0.0f;                                  // 0: the dry sound, 1: through the effect
+    int softStart = 0;                                    // effects that listen ahead: samples left of a soft start
+    static int softStartLength (double sampleRate) noexcept   { return std::max (1, (int) (0.005 * sampleRate)); }
     std::array<float, mixChunkSize> scratchLeft {}, scratchRight {};
 };
 
@@ -133,6 +149,9 @@ struct InsertPlayback
     std::shared_ptr<InsertState> state = std::make_shared<InsertState>();
     dsp::EffectParameterValues parameters {};
     bool bypassed = false;
+
+    int latency = 0;                         // how much later the effect's sound comes out (samples)...
+    std::shared_ptr<SteadyDelay> dry;        // ...and the dry sound with it (null if it doesn't)
 };
 
 /** Pan as a balance control: the centre leaves the sound unchanged; turning it to one side
@@ -196,6 +215,8 @@ struct SendPlayback
     bool audible = true;                     // false if solo means it isn't heard (automation keeps it silent)
     bool preFader = false;
     std::shared_ptr<SendState> state = std::make_shared<SendState>();
+    int delay = 0;                           // to be in step with the channel's other connections (samples)
+    std::shared_ptr<SteadyDelay> line;       // null if there's no delay
 };
 
 /** A MIDI clip's fades (0.16.2), in samples at the engine's rate: while it plays, its track's
@@ -285,6 +306,13 @@ struct TrackPlayback
     float outputGain = 1.0f;                 // 0 when solo means the channel's output isn't heard
     int destination = -1;                    // index into TimelineSnapshot::tracks of the bus it
                                              // plays into (always later in the list); -1 = master
+    int outputDelay = 0;                     // to be in step with its sends (samples)
+    std::shared_ptr<SteadyDelay> outputLine; // null if there's no delay
+
+    // Staying in time: how much later what goes into the channel is heard (its effects that listen
+    // ahead, and those of what it plays into). It plays its clips that far ahead of the playhead.
+    int lead = 0;
+    int mixLead = 0;                         // the same for what comes out of its effects
 
     int monitorChannel = -1;                 // input monitoring: the sound-card input heard through
     bool monitorStereo = false;              // this channel (-1 = none); with the next one if stereo
@@ -319,6 +347,14 @@ struct TimelineSnapshot
     Tick loopEnd = 16 * ticksPerQuarter;
 
     double sampleRate = 0.0;            // the engine rate the positions were worked out for
+
+    int songKey = 0;                    // 0 = C ... 11 = B
+    std::uint16_t songScale = 0x0fff;   // see dsp::EffectContext
+
+    int longestLead = 0;                // of all channels: playback starts that much later (see TrackPlayback::lead)
+
+    /** Clips and notes aren't played from here on (the exporter's end of the song). */
+    std::int64_t contentEnd = std::numeric_limits<std::int64_t>::max();
 
     /** Tracks and buses in processing order: every bus comes after everything that plays into it. */
     std::vector<TrackPlayback> tracks;

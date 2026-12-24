@@ -36,7 +36,11 @@ public:
 
     /** An insert's fade state. A new one starts switched off (so a new effect fades in), except
         in the first build, when the project has just been opened or is being exported. */
-    std::shared_ptr<InsertState> insertState (const juce::String& insertId, bool on);
+    std::shared_ptr<InsertState> insertState (const juce::String& insertId, bool on, double sampleRate);
+
+    /** A delay of `samples` that keeps something in step with an effect that listens ahead: the
+        same object as last time if it's long enough. */
+    std::shared_ptr<SteadyDelay> delay (const juce::String& id, int samples, double sampleRate);
 
     /** The same for a MIDI track's instrument (so held notes carry on through edits). */
     std::shared_ptr<dsp::Instrument> instrument (const juce::String& instrumentId, const juce::String& type, double sampleRate);
@@ -68,6 +72,7 @@ private:
     std::map<juce::String, Entry<SendState>> sends;
     std::map<juce::String, Entry<dsp::Effect>> effects;
     std::map<juce::String, Entry<InsertState>> insertStates;
+    std::map<juce::String, Entry<SteadyDelay>> delays;
     bool builtOnce = false;
     std::map<juce::String, Entry<dsp::Instrument>> instruments;
     std::map<juce::String, Entry<const dsp::SampleMap>> sampleMaps;

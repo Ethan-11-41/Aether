@@ -24,8 +24,12 @@ add_library(aether_core STATIC
     dsp/SoundEffects.h
     dsp/TimeStretch.cpp
     dsp/TimeStretch.h
+    dsp/PitchCorrection.cpp
+    dsp/PitchCorrection.h
     dsp/PitchDetect.cpp
     dsp/PitchDetect.h
+    dsp/PitchTracker.cpp
+    dsp/PitchTracker.h
     dsp/Sampler.cpp
     dsp/Sampler.h
     dsp/SampleMap.h
@@ -57,6 +61,7 @@ add_library(aether_core STATIC
     engine/LatencyProbe.h
     engine/Metronome.cpp
     engine/Metronome.h
+    engine/SteadyDelay.h
     engine/MixerResources.cpp
     engine/MixerResources.h
     engine/MixerRouting.cpp
@@ -165,6 +170,9 @@ target_include_directories(aether_core SYSTEM PRIVATE
     "${signalsmith_linear_SOURCE_DIR}/include")
 set_source_files_properties(dsp/TimeStretch.cpp time/AudioOnsets.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-O2>;$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
+# The pitch correction's listening is number-crunching of the same kind (Aether's own code).
+set_source_files_properties(dsp/PitchCorrection.cpp dsp/PitchTracker.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<CXX_COMPILER_ID:GNU,Clang>:-O2>")
 
 # The interface font, Inter (SIL Open Font Licence 1.1; see CREDITS.md), built into the program
 # so Aether looks the same on every PC.

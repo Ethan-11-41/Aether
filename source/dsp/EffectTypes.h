@@ -19,6 +19,8 @@ struct EffectParameter
     juce::StringArray choices;    // if not empty, the value is an index into these
     bool logarithmic = false;     // knob travel is logarithmic (frequencies)
     bool wholeNumbers = false;    // only whole values (octaves, semitones, counts)
+    bool hidden = false;          // has no knob and can't be automated: the effect's picture sets it
+    bool keptByPresets = false;   // belongs to the song rather than the sound (the key): presets leave it as it is
 
     bool isChoice() const noexcept   { return ! choices.isEmpty(); }
     float clamp (float value) const noexcept;

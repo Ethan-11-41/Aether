@@ -201,7 +201,8 @@ namespace
             meter.set (0.0f);
         }
 
-        float getMeter() const noexcept override   { return meter.get(); }
+        float getMeter() const noexcept override          { return meter.get(); }
+        int getLatencySamples() const noexcept override   { return lookahead; }
 
         void process (float* left, float* right, int numSamples, const EffectParameterValues& v,
                       const EffectContext&) noexcept AETHER_NONBLOCKING override
