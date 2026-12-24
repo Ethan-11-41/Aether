@@ -390,7 +390,7 @@ TEST_CASE ("More notes than voices: the oldest are taken, nothing breaks", "[syn
     CHECK (std::all_of (out.begin(), out.end(), [] (float x) { return std::isfinite (x); }));
 }
 
-TEST_CASE ("\"All notes off\" lets go of the Synth's keys but not its pedal", "[synth]")
+TEST_CASE ("All notes off lets go of the Synth's keys but not its pedal", "[synth]")
 {
     // Some keyboards send it every time the last key comes up.
     NoteEvent pedalDown, pedalUp, keysUp;

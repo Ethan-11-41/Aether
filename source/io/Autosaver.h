@@ -1,6 +1,7 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #pragma once
 
+#include <atomic>
 #include <functional>
 
 #include <juce_events/juce_events.h>
@@ -25,7 +26,8 @@ public:
     Autosaver (Project& project, ProjectLocation location, int intervalSeconds = defaultIntervalSeconds);
     ~Autosaver() override;
 
-    /** Writes an autosave now if anything changed since the last one. Returns true if it did. */
+    /** Writes an autosave now if anything changed since the last one (or if that one couldn't be
+        written). Returns true if it did. */
     bool autosaveNow();
 
     /** Deletes the autosave (after a real save, or when the user chose not to keep changes). */
@@ -34,7 +36,11 @@ public:
     /** Waits until background writing has finished (used by tests and at shutdown). */
     void waitUntilIdle();
 
-    juce::Time getLastAutosaveTime() const noexcept   { return lastAutosaveTime; }
+    /** When the last autosave was written (0 if none was). */
+    juce::Time getLastAutosaveTime() const noexcept   { return juce::Time (lastWritten.load()); }
+
+    /** True if the last autosave couldn't be written (the disk is full, say). */
+    bool hasFailed() const noexcept                   { return failed.load(); }
 
     /** Called on the UI thread after each autosave is handed to the background writer. */
     std::function<void()> onAutosave;
@@ -45,7 +51,8 @@ private:
     Project& project;
     ProjectLocation location;
     juce::uint64 lastAutosavedChangeCount;
-    juce::Time lastAutosaveTime;
+    std::atomic<juce::int64> lastWritten { 0 };   // milliseconds; set by the writer
+    std::atomic<bool> failed { false };
     juce::ThreadPool writer;
 };
 

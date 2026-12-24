@@ -10,6 +10,7 @@
 
 #include "AudioEngine.h"
 #include "TimelineSync.h"
+#include "io/OutputFile.h"
 #include "model/Recording.h"
 
 namespace aether
@@ -25,7 +26,8 @@ namespace aether
     - stop(): stops the transport. When the engine confirms the recording has ended, the last
       sound is written, the files are closed, and the clips are added (all tracks in one undo
       step), corrected for latency, with punch and loop takes applied (see model/Recording.h).
-    - If the sound card stops (it was unplugged, say), the recording ends there, and is kept.
+    - If the sound card stops (it was unplugged, say), or the disk is full, the recording ends
+      there, and is kept.
 
     Use from the UI thread. It checks on the engine 20 times a second (or when poll() is called).
 */
@@ -67,6 +69,9 @@ public:
     /** Called when something went wrong (e.g. the disk couldn't keep up). */
     std::function<void (const juce::String& problem)> onProblem;
 
+    /** Creates the file for a take. (The tests pretend that the disk is full.) */
+    std::function<std::unique_ptr<OutputFile> (const juce::File&)> openFile;
+
     /** Checks on the engine now (the timer does this regularly; the tests call it directly). */
     void poll();
 
@@ -78,9 +83,19 @@ private:
     {
         juce::String trackId, name;
         juce::File file;
-        std::unique_ptr<juce::AudioFormatWriter> writer;
-        std::vector<int> ringChannels;   // which of the ring's channels go into this file
+        std::unique_ptr<OutputFile> output;
+        std::unique_ptr<juce::AudioFormatWriter> writer;   // writes to `output`
+        std::vector<int> ringChannels;                     // which of the ring's channels go into this file
         std::int64_t written = 0;
+
+        void close (bool deleteIt)
+        {
+            writer = nullptr;
+            output = nullptr;
+
+            if (deleteIt)
+                file.deleteFile();
+        }
     };
 
     struct Session;

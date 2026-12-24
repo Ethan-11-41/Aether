@@ -105,8 +105,9 @@ Separate process:   plug-in scanner
 - Recording (`engine/Recorder`, `engine/RecordingRing`): the audio thread copies the chosen
   inputs into a lock-free ring (`RecordingRing`, part of the engine snapshot so it can't be freed
   while in use); a writer thread saves one 24-bit WAV per armed track in the project's `Audio/`
-  folder, updating the header every second so a crash loses at most a second. Each recording is
-  one continuous file, even through loop jumps.
+  folder, updating the header every second so a crash loses at most a second. If something can't be
+  written (the disk is full), the recording ends, and the header is corrected to what the file
+  holds (0.18.1). Each recording is one continuous file, even through loop jumps.
 - When recording stops, `recording::place` (`model/Recording`) works out where the clip goes:
   latency compensation, punch range, and loop takes (each pass is a take: the clip's offset
   moves by whole loop lengths to choose one). The clips are added in one undo step, replacing
@@ -324,10 +325,16 @@ Separate process:   plug-in scanner
 - Files from a newer Aether version are refused with a clear message instead of being damaged.
 - Saving writes a temporary file and then renames it, so a crash mid-save can't corrupt the
   project; rolling backups are kept in `Backups/`.
+- Everything that writes a file of its own (saves, takes, exports, reversed copies, effects) goes
+  through `io/OutputFile`, and copies through `copyWhole`: they check that the last byte is really
+  there. JUCE's file stream doesn't notice everything when a disk is full, and after an error it can
+  wipe the start of a WAV file. What isn't whole is deleted and explained, except takes, which keep
+  what fitted.
 
 ### Autosave and crash recovery
 - Autosave every 60 seconds (if something changed): the project is turned into text on the UI
-  thread and written on a background thread (`io/Autosaver`).
+  thread and written on a background thread (`io/Autosaver`). One that can't be written shows in the
+  status bar and is tried again.
 - While a project is open, its path is noted in the settings; a clean close removes the note.
   If the note is still there at the next start, Aether didn't close properly, and if the
   autosave is newer than the project file, recovery is offered (`io/ProjectSession`).

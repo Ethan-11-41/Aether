@@ -13,6 +13,7 @@
 #include "dsp/DrumKit.h"
 #include "io/AudioImport.h"
 #include "io/Mp3Encoder.h"
+#include "io/OutputFile.h"
 #include "model/Automation.h"
 #include "model/ClipEdits.h"
 #include "model/MidiClips.h"
@@ -311,22 +312,22 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
         if (auto result = encoder.open (file, options.sampleRate, 2, options.mp3Kbps); result.failed())
             return result;
 
-        for (int done = 0; done < audio.getNumSamples(); done += chunk)
+        auto result = juce::Result::ok();
+
+        for (int done = 0; done < audio.getNumSamples() && result.wasOk(); done += chunk)
         {
-            if (! carryOn (done))
-            {
-                encoder.close();
-                file.deleteFile();
-                return juce::Result::fail ("Cancelled.");
-            }
-
             const auto n = std::min (chunk, audio.getNumSamples() - done);
-
-            if (auto result = encoder.write (audio.getReadPointer (0, done), audio.getReadPointer (1, done), n); result.failed())
-                return result;
+            result = carryOn (done) ? encoder.write (audio.getReadPointer (0, done), audio.getReadPointer (1, done), n)
+                                    : juce::Result::fail ("Cancelled.");
         }
 
-        return encoder.close();
+        if (const auto closed = encoder.close(); result.wasOk())
+            result = closed;
+
+        if (result.failed())
+            file.deleteFile();   // half a song is no use
+
+        return result;
     }
 
     // WAV and FLAC, through JUCE.
@@ -344,16 +345,27 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
         writerOptions = writerOptions.withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
 
     file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+    OutputFile out (file);
 
-    if (static_cast<juce::FileOutputStream&> (*stream).failedToOpen())
+    if (! out.isOpen())
         return juce::Result::fail ("Couldn't create " + file.getFullPathName() + ".");
 
+    auto stream = out.createStream();
     auto writer = format->createWriterFor (stream, writerOptions);
 
+    const auto giveUp = [&] (const juce::String& problem)
+    {
+        writer = nullptr;
+        out.close();
+        file.deleteFile();   // half a song is no use
+        return juce::Result::fail (problem);
+    };
+
+    const auto diskFull = "Couldn't write " + file.getFullPathName() + " (is the disk full?).";
+
     if (writer == nullptr)
-        return juce::Result::fail ("Couldn't write a " + juce::String (options.bitDepth) + "-bit "
-                                   + format->getFormatName() + " file at " + juce::String (options.sampleRate / 1000.0, 1) + " kHz.");
+        return giveUp ("Couldn't write a " + juce::String (options.bitDepth) + "-bit "
+                       + format->getFormatName() + " file at " + juce::String (options.sampleRate / 1000.0, 1) + " kHz.");
 
     // 16-bit files get a whisper of noise (TPDF dither), which hides the rounding that would
     // otherwise make quiet sounds grainy.
@@ -365,11 +377,7 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
     for (int done = 0; done < audio.getNumSamples(); done += chunk)
     {
         if (! carryOn (done))
-        {
-            writer = nullptr;   // closes the file
-            file.deleteFile();
-            return juce::Result::fail ("Cancelled.");
-        }
+            return giveUp ("Cancelled.");
 
         const auto n = std::min (chunk, audio.getNumSamples() - done);
 
@@ -386,11 +394,11 @@ juce::Result writeAudioFile (const juce::AudioBuffer<float>& audio, const Export
         }
 
         if (! writer->writeFromAudioSampleBuffer (block, 0, n))
-            return juce::Result::fail ("Couldn't write " + file.getFullPathName() + " (is the disk full?).");
+            return giveUp (diskFull);
     }
 
     writer = nullptr;   // finishes the file
-    return juce::Result::ok();
+    return out.close() ? juce::Result::ok() : giveUp (diskFull);
 }
 
 //==============================================================================

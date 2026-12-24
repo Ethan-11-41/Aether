@@ -22,15 +22,21 @@ Autosaver::~Autosaver()
 
 bool Autosaver::autosaveNow()
 {
-    if (! location.isValid() || project.getChangeCount() == lastAutosavedChangeCount || ! project.hasUnsavedChanges())
+    if (! location.isValid() || ! project.hasUnsavedChanges()
+        || (project.getChangeCount() == lastAutosavedChangeCount && ! failed))
         return false;
 
     lastAutosavedChangeCount = project.getChangeCount();
-    lastAutosaveTime = juce::Time::getCurrentTime();
 
-    writer.addJob ([text = projectformat::write (project), file = location.getAutosaveFile()]
+    // (The destructor waits for the writer, so `this` is still there.)
+    writer.addJob ([this, text = projectformat::write (project), file = location.getAutosaveFile()]
     {
-        projectfiles::writeTextAtomically (file, text);
+        const auto result = projectfiles::writeTextAtomically (file, text);
+
+        if (result.wasOk())
+            lastWritten = juce::Time::currentTimeMillis();
+
+        failed = result.failed();
     });
 
     if (onAutosave)
@@ -44,6 +50,7 @@ void Autosaver::discard()
     waitUntilIdle();
     location.getAutosaveFile().deleteFile();
     lastAutosavedChangeCount = project.getChangeCount();
+    failed = false;
 }
 
 void Autosaver::waitUntilIdle()

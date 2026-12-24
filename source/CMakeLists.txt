@@ -97,6 +97,8 @@ add_library(aether_core STATIC
     io/MidiImport.h
     io/Mp3Encoder.cpp
     io/Mp3Encoder.h
+    io/OutputFile.cpp
+    io/OutputFile.h
     io/JsonValueTree.h
     io/ProjectFiles.cpp
     io/ProjectFiles.h

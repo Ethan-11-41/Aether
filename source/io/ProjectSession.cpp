@@ -1,6 +1,8 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "ProjectSession.h"
 
+#include "OutputFile.h"
+
 namespace aether
 {
 
@@ -50,7 +52,10 @@ juce::Result ProjectSession::createNew (const juce::File& parentFolder, const ju
     auto newProject = std::make_unique<Project> (newLocation.getName());
 
     if (auto r = projectfiles::save (*newProject, newLocation); r.failed())
+    {
+        newLocation.getFolder().deleteRecursively();   // (made just now)
         return r;
+    }
 
     newProject->markAsSaved();
     adopt (std::move (newProject), newLocation);
@@ -111,12 +116,24 @@ juce::Result ProjectSession::saveAs (const juce::File& parentFolder, const juce:
 
     // Bring the project's audio along, so the copy is complete on its own.
     if (location.getAudioFolder().isDirectory())
-        location.getAudioFolder().copyDirectoryTo (newLocation.getAudioFolder());
+    {
+        if (const auto failed = copyFolder (location.getAudioFolder(), newLocation.getAudioFolder()); failed != juce::File())
+        {
+            newLocation.getFolder().deleteRecursively();   // (made just now)
+            return juce::Result::fail (failed.getFullPathName() + " couldn't be copied to " + newLocation.getFolder().getFullPathName()
+                                       + " (is the disk full?), so there is no copy. \"" + location.getName() + "\" is still open.");
+        }
+    }
 
+    const auto oldName = project->getState()[ids::name];
     project->getState().setProperty (ids::name, newLocation.getName(), nullptr);   // follows the file name; not an undo step
 
     if (auto r = projectfiles::save (*project, newLocation); r.failed())
+    {
+        project->getState().setProperty (ids::name, oldName, nullptr);
+        newLocation.getFolder().deleteRecursively();
         return r;
+    }
 
     autosaver->discard();   // the old location's autosave is no longer needed
     project->markAsSaved();

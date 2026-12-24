@@ -9,7 +9,8 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
 ## [0.18.1] - 2026-12-24
 
 A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), of playing and
-recording MIDI, and of what happens when something is unplugged, with what it found fixed.
+recording, and of what happens when something is unplugged or the disk is full, with what it found
+fixed.
 
 ### Fixed
 - **A click where a stretched recording was cut in two.** The two parts are now stretched as one,
@@ -55,6 +56,16 @@ recording MIDI, and of what happens when something is unplugged, with what it fo
 - **If the microphone or sound card disappears during a recording**, the recording now ends there,
   what you recorded is kept, and Aether says so. It went on recording silence, or at the wrong
   speed if another device took over.
+- **A full disk during a recording** (or a USB disk pulled out) went unnoticed, and usually left the
+  take unreadable. The recording now ends by itself, all that fitted on the disk is kept, and Aether
+  says why.
+- **Exports, "Save as", reversed copies, sound effects and backups** could be left incomplete by a
+  full disk without a word, and "Save as" then carried on in the incomplete copy. Now they're whole,
+  or Aether says so and leaves nothing half-finished behind.
+- **"Save as" during a recording** left the new take behind in the old song's folder. It now asks you
+  to stop recording first, as "Rename song" does.
+- The status bar said "autosaved at..." even when the autosave couldn't be written. It now says so,
+  and tries again a minute later.
 - With keyboards that send "all notes off" every time the last key comes up, notes held by the
   pedal stopped, and drum sounds were cut short.
 - **Notes that kept sounding after you let go of the key**: when another track was selected while a

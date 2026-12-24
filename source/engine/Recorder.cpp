@@ -1,6 +1,7 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "Recorder.h"
 
+#include <atomic>
 #include <cmath>
 #include <set>
 
@@ -9,6 +10,63 @@
 
 namespace aether
 {
+
+namespace
+{
+    /** For a take that didn't all fit on the disk: how much sound (in frames) its WAV file really
+        holds, which its header is corrected to say. (It said so at its last update, up to a second
+        before. Overwriting its two lengths needs no room.) */
+    std::int64_t settleTake (const juce::File& file, std::int64_t written)
+    {
+        const auto chunk = [] (const char* name) { return (int) juce::ByteOrder::littleEndianInt (name); };
+        const auto fileSize = file.getSize();
+        std::int64_t dataStart = 0;
+        int bytesPerFrame = 0;
+        {
+            juce::FileInputStream in (file);
+
+            // A disk that was pulled out may come back: the take stays as it is.
+            if (! in.openedOk())
+                return written;
+
+            if (in.readInt() == chunk ("RIFF"))
+            {
+                in.setPosition (12);
+
+                for (int i = 0; i < 20 && dataStart == 0 && in.getPosition() + 8 <= fileSize; ++i)
+                {
+                    const auto type = in.readInt();
+                    const auto size = (std::int64_t) (std::uint32_t) in.readInt();
+                    const auto start = in.getPosition();
+
+                    if (type == chunk ("fmt "))
+                    {
+                        in.setPosition (start + 12);
+                        bytesPerFrame = in.readShort();
+                    }
+                    else if (type == chunk ("data"))
+                    {
+                        dataStart = start;
+                    }
+
+                    in.setPosition (start + size + (size & 1));
+                }
+            }
+        }
+
+        // Not even room for the header? (Files over 4 GB have another one, and stay as they are.)
+        if (dataStart == 0 || bytesPerFrame <= 0)
+            return fileSize < 1000 ? 0 : written;
+
+        const auto frames = (fileSize - dataStart) / bytesPerFrame;
+        juce::FileOutputStream out (file);
+        out.setPosition (4);
+        out.writeInt ((int) (dataStart - 8 + frames * bytesPerFrame));
+        out.setPosition (dataStart - 4);
+        out.writeInt ((int) (frames * bytesPerFrame));
+        return frames;
+    }
+}
 
 /** Moves recorded sound from the ring into the files, on its own thread. */
 class Recorder::Writer final : public juce::Thread
@@ -80,6 +138,9 @@ public:
 
     std::int64_t getDroppedFrames() const noexcept   { return droppedWritten; }
 
+    /** True once something couldn't be written (the disk is full, or its cable was pulled out). */
+    bool hasFailed() const noexcept   { return failed.load (std::memory_order_relaxed); }
+
 private:
     void write (int numFrames)
     {
@@ -92,8 +153,10 @@ private:
             for (size_t c = 0; c < f.ringChannels.size() && c < 2; ++c)
                 channels[c] = scratch.getReadPointer (f.ringChannels[c]);
 
-            f.writer->writeFromFloatArrays (channels, (int) f.ringChannels.size(), numFrames);
-            f.written += numFrames;
+            if (f.writer->writeFromFloatArrays (channels, (int) f.ringChannels.size(), numFrames))
+                f.written += numFrames;
+            else
+                failed.store (true, std::memory_order_relaxed);
         }
     }
 
@@ -101,6 +164,7 @@ private:
     std::vector<TrackFile>& files;
     juce::AudioBuffer<float> scratch;
     std::int64_t droppedWritten = 0;
+    std::atomic<bool> failed { false };
 };
 
 struct Recorder::Session
@@ -125,6 +189,7 @@ Recorder::Recorder (Project& projectToRecordInto, AudioEngine& engineToUse, Time
     : project (projectToRecordInto), engine (engineToUse), sync (syncToUse), location (std::move (projectLocation)),
       latencySamples (std::move (latency)), numInputChannels (std::move (inputCount)), midiLatencySamples (std::move (midiLatency))
 {
+    openFile = [] (const juce::File& file) { return std::make_unique<OutputFile> (file); };
 }
 
 Recorder::~Recorder()
@@ -243,18 +308,33 @@ juce::String Recorder::start()
         if (track.isInputStereo())
             f.ringChannels.push_back (ringIndex (track.getInputChannel() + 1));
 
-        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f.file);
+        f.output = openFile (f.file);
 
-        if (static_cast<juce::FileOutputStream&> (*stream).failedToOpen())
-            return "Aether couldn't create the file " + f.file.getFullPathName() + ".";
+        if (f.output->isOpen())
+        {
+            auto stream = f.output->createStream();
+            f.writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                                  .withNumChannels ((int) f.ringChannels.size())
+                                                                                  .withBitsPerSample (24));
+        }
 
-        f.writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
-                                                                              .withNumChannels ((int) f.ringChannels.size())
-                                                                              .withBitsPerSample (24));
+        juce::String problem;
+
         if (f.writer == nullptr)
-            return "Aether couldn't start writing " + f.file.getFullPathName() + ".";
+        {
+            const auto why = f.output->whyNotOpen();
+            problem = "Aether couldn't create the file " + f.file.getFullPathName() + (why.isNotEmpty() ? " (" + why + ")." : juce::String ("."));
+        }
 
         newSession->files.push_back (std::move (f));
+
+        if (problem.isNotEmpty())
+        {
+            for (auto& file : newSession->files)   // (nothing is in them yet)
+                file.close (true);
+
+            return problem;
+        }
     }
 
     // What decides where the clips go: the loop, punch and latency, as they are now.
@@ -367,6 +447,10 @@ void Recorder::poll()
 
     if (status.recording)
         session->quietPolls = 0;
+
+    // What can't be written is lost: stop now, rather than find out at the end of a long take.
+    if (session->writer->hasFailed() && ! session->stopRequested)
+        stop();
 }
 
 void Recorder::finish (const RecordingStatus& status)
@@ -379,9 +463,18 @@ void Recorder::finish (const RecordingStatus& status)
     session->writer->stopThread (5000);
     const auto dropped = session->writer->getDroppedFrames();
     session->writer = nullptr;
+    auto writeFailed = false;
 
     for (auto& f : session->files)
+    {
         f.writer = nullptr;   // writes the final header
+
+        if (! f.output->close())
+        {
+            writeFailed = true;
+            f.written = settleTake (f.file, f.written);
+        }
+    }
 
     sync.setRecordingRing (nullptr);
 
@@ -455,15 +548,23 @@ void Recorder::finish (const RecordingStatus& status)
     juce::Logger::writeToLog ("Recording finished: " + juce::String (status.frames) + " samples, "
                               + juce::String (clipIds.size()) + " clip(s)");
 
-    if (dropped > 0)
-        reportProblem ("The computer couldn't save the recording fast enough, so about "
-                       + juce::String (juce::roundToInt (1000.0 * (double) dropped / rate))
-                       + " ms of it is silent. Closing other programs may help.");
+    juce::StringArray problems;
+    const juce::String kept (clipIds.isEmpty() ? "Nothing was recorded until then." : "What was recorded until then is kept.");
 
-    if (interrupted)
-        reportProblem ("The microphone or sound card stopped (was it unplugged, or were its settings changed?), so the recording "
-                       "ended there. " + juce::String (clipIds.isEmpty() ? "Nothing was recorded until then."
-                                                                         : "What was recorded until then is kept."));
+    if (dropped > 0)
+        problems.add ("The computer couldn't save the recording fast enough, so about "
+                      + juce::String (juce::roundToInt (1000.0 * (double) dropped / rate))
+                      + " ms of it is silent. Closing other programs may help.");
+
+    if (writeFailed)
+        problems.add ("Aether couldn't write any more of the recording to " + where.getAudioFolder().getFullPathName()
+                      + " (is the disk full, or was it unplugged?), so it ended there. " + kept);
+    else if (interrupted)
+        problems.add ("The microphone or sound card stopped (was it unplugged, or were its settings changed?), so the recording "
+                      "ended there. " + kept);
+
+    if (! problems.isEmpty())
+        reportProblem (problems.joinIntoString ("\n\n"));
 
     if (onFinished)
         onFinished (clipIds);
@@ -479,12 +580,7 @@ void Recorder::abandon (bool deleteFiles)
     session->writer = nullptr;   // stops the thread (after writing what's there)
 
     for (auto& f : session->files)
-    {
-        f.writer = nullptr;
-
-        if (deleteFiles)
-            f.file.deleteFile();
-    }
+        f.close (deleteFiles);
 
     session = nullptr;
     sync.setRecordingRing (nullptr);

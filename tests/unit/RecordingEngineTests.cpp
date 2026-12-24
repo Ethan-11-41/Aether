@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "FullDisk.h"
 #include "engine/LatencyProbe.h"
 #include "engine/Recorder.h"
 #include "engine/TimelineSync.h"
@@ -274,6 +275,180 @@ TEST_CASE ("If the sound card disappears during the count-in, Aether says so and
     f.engine.audioDeviceAboutToStart (nullptr);
     CHECK (f.recorder->start().isEmpty());
 }
+
+namespace
+{
+    /** A file on a disk that has room for only so many bytes. It behaves like JUCE's real one: after an
+        error it refuses to write anything but repeated bytes, and when only the end of its buffer
+        doesn't fit, it says nothing (`silently`). */
+    struct FullDiskFile final : juce::OutputStream
+    {
+        FullDiskFile (const juce::File& file, juce::int64 bytes, bool saysNothing)
+            : stream (file), room (bytes), silently (saysNothing) {}
+
+        void flush() override                          {}
+        juce::int64 getPosition() override             { return position; }
+        bool setPosition (juce::int64 to) override     { position = to; return stream.setPosition (std::min (to, room)); }
+
+        bool write (const void* data, size_t size) override
+        {
+            if (! error && position + (juce::int64) size <= room)
+                return put (data, size);
+
+            error = ! silently;
+            position += silently ? (juce::int64) size : 0;
+            return silently;
+        }
+
+        bool writeRepeatedByte (juce::uint8 byte, size_t count) override
+        {
+            return put (std::vector<juce::uint8> (count, byte).data(), count);
+        }
+
+        bool put (const void* data, size_t size)
+        {
+            stream.setPosition (position);
+            position += (juce::int64) size;
+            return stream.write (data, size);
+        }
+
+        juce::FileOutputStream stream;
+        juce::int64 room, position = 0;
+        bool silently, error = false;
+    };
+
+    auto onFullDisk (juce::int64 bytes, bool silently = false)
+    {
+        return [=] (const juce::File& file)
+        {
+            return std::make_unique<OutputFile> (file, std::make_unique<FullDiskFile> (file, bytes, silently));
+        };
+    }
+}
+
+TEST_CASE ("When the disk is full, the recording ends, is kept, and says why", "[recording][engine]")
+{
+    Fixture f;
+    juce::StringArray finishedClips, problems;
+    f.recorder->onFinished = [&] (const juce::StringArray& ids) { finishedClips = ids; };
+    f.recorder->onProblem = [&] (const juce::String& problem) { problems.add (problem); };
+
+    // Room for about two thirds of a second (3 bytes per sample).
+    f.recorder->openFile = onFullDisk (100000);
+    f.run (1024);
+    REQUIRE (f.recorder->start().isEmpty());
+
+    // It stops by itself, soon after the disk is full: nobody has to press Stop.
+    int seconds = 0;
+    for (; seconds < 60 && f.recorder->isActive(); ++seconds)
+    {
+        f.run (48000);
+        juce::Thread::sleep (30);   // (the writer looks 50 times a second)
+        f.recorder->poll();
+    }
+    CHECK (seconds < 10);
+    CHECK_FALSE (f.engine.getTransportStatus().playing);
+
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].contains ("is the disk full"));
+    CHECK (problems[0].contains ("is kept"));
+    REQUIRE (finishedClips.size() == 1);
+
+    // The clip is as long as what's in the file, which is what was heard.
+    const auto clip = clips::findClip (f.project, finishedClips[0]);
+    const auto recorded = readWav (resolveClipFile (f.location, clip.getFile()));
+    CHECK (recorded.size() > 20000);
+    CHECK (recorded.size() < 33334);
+    CHECK (clip.getDuration() == (juce::int64) recorded.size());
+    for (size_t i = 0; i < recorded.size(); i += 997)
+        REQUIRE_THAT (recorded[i], WithinAbs (micSample (1024 + (std::int64_t) i), 2.0e-7));
+
+    // A file that can't be made at all is said straight away, and the other track's isn't left behind.
+    const auto guitar = edit::addTrack (f.project, TrackKind::audio, -1, true, "Guitar").getId();
+    edit::setArmed (f.project, { guitar }, true);
+    f.recorder->openFile = [] (const juce::File& file)
+    {
+        return std::make_unique<OutputFile> (file.getFileName().startsWith ("Guitar") ? file.getChildFile ("not a folder") : file);
+    };
+    CHECK (f.recorder->start().contains ("couldn't create the file"));
+    CHECK_FALSE (f.recorder->isActive());
+    CHECK (f.folder.getChildFile ("Audio").findChildFiles (juce::File::findFiles, false, "*.wav").size() == 1);
+}
+
+TEST_CASE ("A take whose end didn't fit on the disk is as long as what did, and says so", "[recording][engine]")
+{
+    Fixture f;
+    juce::StringArray finishedClips, problems;
+    f.recorder->onFinished = [&] (const juce::StringArray& ids) { finishedClips = ids; };
+    f.recorder->onProblem = [&] (const juce::String& problem) { problems.add (problem); };
+    f.recorder->openFile = onFullDisk (60000, true);
+
+    REQUIRE (f.recorder->start().isEmpty());
+    f.run (100 * block);   // 76,800 bytes
+    f.stopAndFinish();
+
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].contains ("is the disk full"));
+    REQUIRE (finishedClips.size() == 1);
+    const auto clip = clips::findClip (f.project, finishedClips[0]);
+    const auto recorded = readWav (resolveClipFile (f.location, clip.getFile()));
+    CHECK (recorded.size() > 1000);
+    CHECK (recorded.size() < 20000);
+    CHECK (clip.getDuration() == (juce::int64) recorded.size());
+
+    // One that fits says nothing, and is whole.
+    problems.clear();
+    f.recorder->openFile = onFullDisk (80000, true);
+    REQUIRE (f.recorder->start().isEmpty());
+    f.run (100 * block);
+    f.stopAndFinish();
+    CHECK (problems.isEmpty());
+    REQUIRE (finishedClips.size() == 1);
+    CHECK (clips::findClip (f.project, finishedClips[0]).getDuration() == 100 * block);
+}
+
+#if JUCE_LINUX
+TEST_CASE ("A take on a really full disk is readable, whole up to where it was full, and explained", "[recording][engine][disk]")
+{
+    // The header alone is 104 bytes, and 100 blocks are 76,800 more.
+    for (const auto room : { 0, 50, 104, 105, 200, 5000, 16384, 16488, 24680, 33000, 60000, 76903 })
+    {
+        INFO (room);
+        Fixture f;
+        juce::StringArray finishedClips, problems;
+        f.recorder->onFinished = [&] (const juce::StringArray& ids) { finishedClips = ids; };
+        f.recorder->onProblem = [&] (const juce::String& problem) { problems.add (problem); };
+        {
+            const FullDisk disk (room);
+            REQUIRE (f.recorder->start().isEmpty());
+            f.run (100 * block);
+            f.stopAndFinish();
+        }
+
+        REQUIRE_FALSE (f.recorder->isActive());
+        REQUIRE (problems.size() == 1);
+        CHECK (problems[0].contains ("is the disk full"));
+
+        if (room <= 200)   // nothing worth keeping, and nothing left behind
+        {
+            CHECK (finishedClips.isEmpty());
+            CHECK (f.folder.getChildFile ("Audio").findChildFiles (juce::File::findFiles, false, "*.wav").isEmpty());
+            continue;
+        }
+
+        REQUIRE (finishedClips.size() == 1);
+        const auto clip = clips::findClip (f.project, finishedClips[0]);
+        const auto recorded = readWav (resolveClipFile (f.location, clip.getFile()));
+        CHECK ((int) recorded.size() == (room - 104) / 3);
+        CHECK (clip.getDuration() == (juce::int64) recorded.size());
+
+        bool right = true;
+        for (size_t i = 0; i < recorded.size(); ++i)
+            right = right && std::abs (recorded[i] - micSample ((std::int64_t) i)) < 2.0e-7;
+        CHECK (right);
+    }
+}
+#endif
 
 TEST_CASE ("Loop recording turns each pass into a take", "[recording][engine][takes]")
 {

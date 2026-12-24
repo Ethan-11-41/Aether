@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "OutputFile.h"
 #include "dsp/SoundEffects.h"
 #include "model/EditCommands.h"
 #include "model/MidiClips.h"
@@ -41,7 +42,7 @@ namespace
         if (destination.exists())
             destination = destination.getNonexistentSibling (true);
 
-        return file.copyFileTo (destination) ? destination : juce::File();
+        return copyWhole (file, destination) ? destination : juce::File();
     }
 }
 
@@ -175,9 +176,16 @@ namespace
         const auto temporary = target.getSiblingFile (target.getFileNameWithoutExtension() + ".writing.tmp");
         temporary.deleteFile();
 
+        const auto write = [&]() -> juce::String
         {
+            const auto cantWrite = target.getFileName() + ": Aether couldn't write the reversed copy (is the disk full?).";
+            OutputFile out (temporary);
+
+            if (! out.isOpen())
+                return cantWrite;
+
             juce::WavAudioFormat wav;
-            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (temporary);
+            auto stream = out.createStream();
             const auto channels = (int) reader->numChannels;
             auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
                                                            .withSampleRate (reader->sampleRate)
@@ -185,7 +193,7 @@ namespace
                                                            .withBitsPerSample (32)
                                                            .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
             if (writer == nullptr)
-                return target.getFileName() + ": Aether couldn't write the reversed copy.";
+                return cantWrite;
 
             constexpr int blockSize = 65536;
             juce::AudioBuffer<float> block (channels, blockSize);
@@ -203,16 +211,24 @@ namespace
                     std::reverse (block.getWritePointer (c), block.getWritePointer (c) + count);
 
                 if (! writer->writeFromAudioSampleBuffer (block, 0, count))
-                    return target.getFileName() + ": Aether couldn't write the reversed copy (is the disk full?).";
+                    return cantWrite;
 
                 end = start;
             }
-        }
 
-        if (! temporary.moveFileTo (target))
-            return target.getFileName() + ": Aether couldn't write the reversed copy.";
+            writer = nullptr;   // finishes the file
+            return out.close() ? juce::String() : cantWrite;
+        };
 
-        return {};
+        auto problem = write();
+
+        if (problem.isEmpty() && ! temporary.moveFileTo (target))
+            problem = target.getFileName() + ": Aether couldn't write the reversed copy.";
+
+        if (problem.isNotEmpty())
+            temporary.deleteFile();
+
+        return problem;
     }
 }
 
@@ -386,13 +402,30 @@ namespace
             folder.createDirectory();
             file.deleteFile();
 
-            juce::WavAudioFormat wav;
-            std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
-            auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
-                                                                                     .withNumChannels (sound.getNumChannels())
-                                                                                     .withBitsPerSample (24));
-            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples()))
+            const auto write = [&]
+            {
+                OutputFile out (file);
+
+                if (! out.isOpen())
+                    return false;
+
+                juce::WavAudioFormat wav;
+                auto stream = out.createStream();
+                auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                                         .withNumChannels (sound.getNumChannels())
+                                                                                         .withBitsPerSample (24));
+                if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (sound, 0, sound.getNumSamples()))
+                    return false;
+
+                writer = nullptr;   // finishes the file
+                return out.close();
+            };
+
+            if (! write())
+            {
+                file.deleteFile();   // or it would be taken for the whole effect next time
                 return { {}, "Aether couldn't write " + file.getFullPathName() + " (is the disk full?)." };
+            }
 
             length = sound.getNumSamples();
         }

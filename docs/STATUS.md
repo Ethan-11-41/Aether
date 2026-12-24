@@ -36,7 +36,8 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Tracks: add (audio/MIDI), rename, colour, reorder (drag or keys), delete | ✅ | |
 | Undo/redo for every edit, with named steps | ✅ | Selection and scrolling are deliberately not undo steps. |
 | Unsaved-changes prompts, title `*`, status bar | ✅ | |
-| Autosave (every 60 s, background) and crash recovery | ✅ | |
+| Autosave (every 60 s, background) and crash recovery | ✅ | The status bar says so if an autosave can't be written (0.18.1). |
+| A full disk (0.18.1) | ✅ | Recordings end by themselves and keep what fitted; saves, exports and copies are whole, or Aether says so. Tested with really full (small) disks on Linux; Windows runs the same code. |
 | Crash reports (minidumps) | 🟡 | Windows only; written, but nothing reads them yet (send them to the developer). |
 | Menus and keyboard shortcuts | ✅ | Shortcut editor comes in M27. |
 | Open `.aether` files by double-clicking | ✅ | Registered by the installer. |
@@ -110,7 +111,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | New recordings replace what was under them | ✅ | Undo brings the old clips back. |
 | Recording MIDI | ✅ | Since 0.7.0. |
 | Mixer strips: record arm | ⬜ | Arm tracks on their headers for now. |
-| Closing a project while recording | 🟡 | The recording stops and its WAV file is kept in the Audio folder, but no clip is added: stop recording first. |
+| Closing a project while recording | ✅ | The recording is finished first, and its clip is there when Aether asks whether to save (since 0.9.0). |
 | Recording with a real sound card | 🟡 | The whole path is tested automatically with a simulated sound card; real devices are checked by hand (see the M5 checklist). |
 
 ## Milestone 6: MIDI tracks

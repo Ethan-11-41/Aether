@@ -353,6 +353,13 @@ void MainContent::saveAs()
     if (! ctx.session.hasProject())
         return;
 
+    // The take is being written into this project's folder: the copy would be without it.
+    if (projectView != nullptr && projectView->isRecording())
+    {
+        showError ("Can't save a copy yet", "Stop recording first.");
+        return;
+    }
+
     const auto current = ctx.session.getLocation();
     const auto suggestion = current.getFolder().getParentDirectory()
                                    .getChildFile (current.getName() + " copy" + projectformat::fileExtension);
@@ -1355,8 +1362,13 @@ void MainContent::updateStatus()
     {
         parts.add (project->hasUnsavedChanges() ? "Unsaved changes" : "Saved");
 
-        if (auto* autosaver = ctx.session.getAutosaver(); autosaver != nullptr && autosaver->getLastAutosaveTime().toMilliseconds() > 0)
-            parts.add ("autosaved at " + autosaver->getLastAutosaveTime().formatted ("%H:%M"));
+        if (auto* autosaver = ctx.session.getAutosaver())
+        {
+            if (autosaver->hasFailed())
+                parts.add ("couldn't autosave (is the disk full?)");
+            else if (autosaver->getLastAutosaveTime().toMilliseconds() > 0)
+                parts.add ("autosaved at " + autosaver->getLastAutosaveTime().formatted ("%H:%M"));
+        }
     }
 
     const auto device = ctx.devices.describeCurrentDevice();

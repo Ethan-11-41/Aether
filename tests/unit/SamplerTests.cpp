@@ -502,7 +502,7 @@ TEST_CASE ("Letting go of a key stops its note in every voice mode, even after t
         }
 }
 
-TEST_CASE ("\"All notes off\" lets go of the sampler's keys but not its pedal", "[sampler]")
+TEST_CASE ("All notes off lets go of the sampler's keys but not its pedal", "[sampler]")
 {
     const auto tone = steady (0.5f, 10.0);
     auto loudest = [] (const std::vector<float>& v, size_t from)

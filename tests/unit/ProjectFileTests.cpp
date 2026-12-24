@@ -252,6 +252,48 @@ TEST_CASE ("Autosave writes a copy only when something changed", "[io][autosave]
     CHECK_FALSE (location.getAutosaveFile().exists());
 }
 
+TEST_CASE ("An autosave that can't be written isn't taken for one, and is tried again", "[io][autosave]")
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    TempFolder temp;
+    Project project ("Autosave");
+    ProjectLocation location;
+    REQUIRE (projectfiles::createProjectFolder (temp.folder, "Autosave", location).wasOk());
+    project.markAsSaved();
+    Autosaver autosaver (project, location, 0);
+    edit::addTrack (project, TrackKind::audio);
+
+    // The folder it goes to can't be made: there's a file in the way.
+    const auto folder = location.getAutosaveFolder();
+    REQUIRE (folder.deleteRecursively());
+    REQUIRE (folder.replaceWithText ("in the way"));
+    CHECK (autosaver.autosaveNow());
+    autosaver.waitUntilIdle();
+    CHECK (autosaver.hasFailed());
+    CHECK (autosaver.getLastAutosaveTime().toMilliseconds() == 0);
+
+    // It's tried again the next time, though nothing else has changed.
+    REQUIRE (folder.deleteFile());
+    CHECK (autosaver.autosaveNow());
+    autosaver.waitUntilIdle();
+    CHECK_FALSE (autosaver.hasFailed());
+    CHECK (autosaver.getLastAutosaveTime().toMilliseconds() > 0);
+    CHECK (location.getAutosaveFile().existsAsFile());
+    CHECK_FALSE (autosaver.autosaveNow());
+
+    // Once the song is really saved, there's nothing left to say about it.
+    REQUIRE (folder.deleteRecursively());
+    REQUIRE (folder.replaceWithText ("in the way"));
+    edit::addTrack (project, TrackKind::audio);
+    CHECK (autosaver.autosaveNow());
+    autosaver.waitUntilIdle();
+    CHECK (autosaver.hasFailed());
+    REQUIRE (projectfiles::save (project, location).wasOk());
+    project.markAsSaved();
+    autosaver.discard();
+    CHECK_FALSE (autosaver.hasFailed());
+}
+
 TEST_CASE ("Recovery is offered only when the autosave is newer than the saved project", "[io][autosave]")
 {
     TempFolder temp;

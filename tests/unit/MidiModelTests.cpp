@@ -177,7 +177,7 @@ TEST_CASE ("The sustain pedal makes notes last until it's released", "[midi][mod
     CHECK (notes[3] == NoteData { 67, 70, 1200, 800 });   // still held at the end
 }
 
-TEST_CASE ("\"All notes off\" and \"all sound off\" end recorded notes the way they sound", "[midi][model]")
+TEST_CASE ("All notes off and all sound off end recorded notes the way they sound", "[midi][model]")
 {
     using Message = juce::MidiMessage;
     midi::NoteCollector collector;

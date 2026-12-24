@@ -1,6 +1,8 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "ProjectFiles.h"
 
+#include "OutputFile.h"
+
 namespace aether::projectfiles
 {
 
@@ -67,17 +69,15 @@ juce::Result writeTextAtomically (const juce::File& file, const juce::String& te
     juce::TemporaryFile temp (file, juce::TemporaryFile::useHiddenFile);
 
     {
-        juce::FileOutputStream out (temp.getFile());
+        OutputFile out (temp.getFile());
 
-        if (! out.openedOk())
-            return juce::Result::fail ("Couldn't write to " + temp.getFile().getFullPathName()
-                                       + " (" + out.getStatus().getErrorMessage() + ")");
+        if (! out.isOpen())
+            return juce::Result::fail ("Couldn't write to " + temp.getFile().getFullPathName() + " (" + out.whyNotOpen() + ")");
 
-        out.writeText (text, false, false, "\n");
-        out.flush();
+        out.createStream()->writeText (text, false, false, "\n");
 
-        if (out.getStatus().failed())
-            return juce::Result::fail ("Writing failed (is the disk full?): " + out.getStatus().getErrorMessage());
+        if (! out.close())
+            return juce::Result::fail ("Couldn't write " + file.getFullPathName() + " (is the disk full?).");
     }
 
     if (! temp.overwriteTargetFileWithTemporary())
@@ -119,8 +119,9 @@ juce::Result save (const Project& project, const ProjectLocation& location, int 
         if (backup.existsAsFile())
             backup = backup.getNonexistentSibling();
 
-        mainFile.copyFileTo (backup);   // a failed backup shouldn't stop the save itself
-        pruneBackups (location, maxBackups);
+        // A failed backup shouldn't stop the save itself (nor push out an older one that's whole).
+        if (copyWhole (mainFile, backup))
+            pruneBackups (location, maxBackups);
     }
 
     return writeTextAtomically (mainFile, projectformat::write (project));

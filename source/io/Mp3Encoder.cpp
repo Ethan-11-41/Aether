@@ -3,6 +3,8 @@
 
 #include <vector>
 
+#include "OutputFile.h"
+
 namespace aether
 {
 
@@ -78,7 +80,8 @@ struct Mp3Encoder::Lame
 {
     Library library;
     lame_t handle = nullptr;
-    std::unique_ptr<juce::FileOutputStream> out;
+    std::unique_ptr<OutputFile> file;
+    std::unique_ptr<juce::OutputStream> out;   // into the file
     std::vector<unsigned char> buffer;
     int numChannels = 2;
 };
@@ -143,11 +146,12 @@ juce::Result Mp3Encoder::open (const juce::File& file, double sampleRate, int nu
                                    + juce::String (sampleRate / 1000.0, 1) + " kHz).");
 
     file.deleteFile();
-    lame->out = std::make_unique<juce::FileOutputStream> (file);
+    lame->file = std::make_unique<OutputFile> (file);
 
-    if (lame->out->failedToOpen())
+    if (! lame->file->isOpen())
         return juce::Result::fail ("Couldn't create " + file.getFullPathName() + ".");
 
+    lame->out = lame->file->createStream();
     return juce::Result::ok();
 }
 
@@ -181,11 +185,11 @@ juce::Result Mp3Encoder::close()
             lame->buffer.resize (7200);
             const auto bytes = lame->library.flush (lame->handle, lame->buffer.data(), (int) lame->buffer.size());
 
-            const auto written = bytes >= 0 && lame->out->write (lame->buffer.data(), (size_t) bytes);
-            lame->out->flush();
+            if (bytes >= 0)
+                lame->out->write (lame->buffer.data(), (size_t) bytes);
 
-            if (! written || lame->out->getStatus().failed())
-                result = juce::Result::fail ("Couldn't finish the MP3 file.");
+            if (! lame->file->close() || bytes < 0)
+                result = juce::Result::fail ("Couldn't finish the MP3 file (is the disk full?).");
         }
 
         lame->library.close (lame->handle);

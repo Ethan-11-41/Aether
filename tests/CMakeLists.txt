@@ -17,6 +17,8 @@ add_executable(aether_tests
     unit/DiagnosticsTests.cpp
     unit/EffectSoundTests.cpp
     unit/ExportTests.cpp
+    unit/FullDisk.h
+    unit/FullDiskTests.cpp
     unit/GridTests.cpp
     unit/KeyboardPanelTests.cpp
     unit/LatencyInfoTests.cpp
