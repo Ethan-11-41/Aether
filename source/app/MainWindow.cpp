@@ -923,7 +923,8 @@ void MainContent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandIn
         }
 
         case commands::stop:
-            info.setInfo ("Stop", "Stop playback. Press again to go back to the start.", commands::categories::transport, 0);
+            info.setInfo ("Stop", "Stop playback. Press again to go back to the start (and stop any note still sounding).",
+                          commands::categories::transport, 0);
             info.setActive (hasProject);
             break;
 
@@ -1151,7 +1152,11 @@ bool MainContent::perform (const InvocationInfo& invocation)
             const auto status = ctx.engine.getTransportStatus();
             if (projectView != nullptr && projectView->isRecording()) projectView->stopRecording();
             else if (status.playing || status.countingIn)            ctx.engine.stop();
-            else                                                      ctx.engine.locate (0);
+            else
+            {
+                ctx.engine.locate (0);
+                ctx.engine.releaseAllNotes();
+            }
             ctx.commands.commandStatusChanged();
             return true;
         }

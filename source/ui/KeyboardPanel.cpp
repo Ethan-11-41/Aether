@@ -27,7 +27,16 @@ public:
     }
 
     void focusGained (FocusChangeType) override   { owner.repaint(); owner.resized(); }
-    void focusLost (FocusChangeType) override     { owner.repaint(); owner.resized(); }
+
+    void focusLost (FocusChangeType) override
+    {
+        letGo();   // keys coming up from now on aren't heard here
+        owner.repaint();
+        owner.resized();
+    }
+
+    /** Lets go of every key that's down (with the mouse or the computer keyboard). */
+    void letGo()   { juce::MidiKeyboardComponent::focusLost (focusChangedDirectly); }
 
 private:
     KeyboardPanel& owner;
@@ -88,11 +97,15 @@ void KeyboardPanel::setHintTexts (juce::String withoutFocus, juce::String withFo
 
 KeyboardPanel::~KeyboardPanel()
 {
+    keys->letGo();
     state.removeListener (this);
 }
 
 void KeyboardPanel::setOctave (int newOctave)
 {
+    // (A key held meanwhile would come up in the other octave, and its note would sound on.)
+    keys->letGo();
+
     // JUCE counts octaves from C-1, so octave 4 (middle C, note 60) is its "5".
     octave = juce::jlimit (0, 8, newOctave);
     keys->setKeyPressBaseOctave (octave + 1);

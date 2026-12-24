@@ -111,7 +111,7 @@ namespace
             return true;
         }
 
-                if (status == 0xb0 && m.size >= 3 && m.data[1] == 64)
+        if (status == 0xb0 && m.size >= 3 && m.data[1] == 64)
         {
             e.type = dsp::NoteEvent::Type::sustain;
             e.value = m.data[2] >= 64 ? 1.0f : 0.0f;
@@ -179,6 +179,11 @@ void AudioEngine::play()
 void AudioEngine::stop()
 {
     commands.tryPush ({ Command::Type::stop, 0 });
+}
+
+void AudioEngine::releaseAllNotes()
+{
+    commands.tryPush ({ Command::Type::releaseNotes, 0 });
 }
 
 void AudioEngine::locate (Tick position)
@@ -280,6 +285,10 @@ void AudioEngine::handleCommands (const TimelineSnapshot& timeline) noexcept AET
             case Command::Type::locate:
                 positionSamples = tickToSample (timeline.tempo, std::max<Tick> (0, command.position));
                 stopClipNotes = stopClipNotes || playing;
+                break;
+
+            case Command::Type::releaseNotes:
+                releaseNotes = true;
                 break;
         }
     }
@@ -793,6 +802,53 @@ void AudioEngine::collectLiveMidi (int numSamples) noexcept AETHER_NONBLOCKING
             std::swap (liveEvents[(size_t) j], liveEvents[(size_t) j - 1]);
 }
 
+namespace
+{
+    /** Whether a track's instrument hears something played live: if the track is played live now,
+        or if this lets go of what was held on it when that ended (another track was selected, or
+        it was disarmed), so that no note, pedal or pitch bend is left hanging. */
+    bool hearsLive (const TrackPlayback& track, const dsp::NoteEvent& e) noexcept AETHER_NONBLOCKING
+    {
+        using Type = dsp::NoteEvent::Type;
+        auto& held = track.state->held;
+        auto hears = track.liveInput;
+
+        switch (e.type)
+        {
+            case Type::noteOn:
+                held.keys[e.pitch] = held.keys[e.pitch] || hears;
+                break;
+
+            case Type::noteOff:
+                hears = hears || held.keys[e.pitch];
+                held.keys[e.pitch] = false;
+                break;
+
+            case Type::sustain:
+                hears = hears || held.pedal;
+                held.pedal = hears && e.value >= 0.5f;
+                break;
+
+            case Type::pitchBend:
+                hears = hears || held.bend;
+                held.bend = hears && std::abs (e.value) > 0.01f;   // (not every wheel rests exactly in the middle)
+                break;
+
+            case Type::allNotesOff:
+                hears = hears || held.pedal || std::any_of (held.keys.begin(), held.keys.end(), [] (bool down) { return down; });
+                held.keys = {};
+                held.pedal = false;
+                break;
+
+            case Type::modWheel:
+            case Type::stopClipNotes:
+                break;
+        }
+
+        return hears;
+    }
+}
+
 void AudioEngine::playInstruments (const TimelineSnapshot& timeline, int chunkStart, int numSamples) noexcept AETHER_NONBLOCKING
 {
     for (const auto& track : timeline.tracks)
@@ -813,6 +869,16 @@ void AudioEngine::playInstruments (const TimelineSnapshot& timeline, int chunkSt
             dsp::NoteEvent e;
             e.type = dsp::NoteEvent::Type::stopClipNotes;
             add (e);
+        }
+
+        if (releaseNotes)
+        {
+            dsp::NoteEvent e;
+            e.type = dsp::NoteEvent::Type::allNotesOff;
+            add (e);
+            e.type = dsp::NoteEvent::Type::pitchBend;   // (back to the middle)
+            add (e);
+            track.state->held = {};
         }
 
         // Notes from clips that start in what the transport just played.
@@ -860,20 +926,19 @@ void AudioEngine::playInstruments (const TimelineSnapshot& timeline, int chunkSt
                 }
             }
 
-                // What's being played live.
-        if (track.liveInput)
-            for (int i = 0; i < numLiveEvents; ++i)
-            {
-                const auto offset = liveEvents[(size_t) i].offset - chunkStart;
+        // What's being played live.
+        for (int i = 0; i < numLiveEvents; ++i)
+        {
+            const auto offset = liveEvents[(size_t) i].offset - chunkStart;
 
-                if (offset >= 0 && offset < numSamples)
-                {
-                    auto e = liveEvents[(size_t) i].event;
-                    e.offset = offset;
-                    add (e);
-                    playedLive = playedLive || e.type == dsp::NoteEvent::Type::noteOn;
-                }
+            if (offset >= 0 && offset < numSamples && hearsLive (track, liveEvents[(size_t) i].event))
+            {
+                auto e = liveEvents[(size_t) i].event;
+                e.offset = offset;
+                add (e);
+                playedLive = playedLive || e.type == dsp::NoteEvent::Type::noteOn;
             }
+        }
 
         // In time order (stable, so "stop clip notes" stays before the notes at the same moment).
         for (int i = 1; i < count; ++i)
@@ -906,6 +971,7 @@ void AudioEngine::playInstruments (const TimelineSnapshot& timeline, int chunkSt
     }
 
     stopClipNotes = false;
+    releaseNotes = false;
 }
 
 void AudioEngine::applyMidiFades (const TrackPlayback& track, int numSamples, bool playedLive) noexcept AETHER_NONBLOCKING

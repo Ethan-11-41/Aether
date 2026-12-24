@@ -282,6 +282,7 @@ TEST_CASE ("MIDI playback, the synth, live MIDI and MIDI recording are real-time
     const auto keys = edit::addTrack (project, TrackKind::midi).getId();
     const auto pad = edit::addTrack (project, TrackKind::midi).getId();
     edit::setInstrumentPreset (project, pad, "Soft pad");
+    const auto other = edit::addTrack (project, TrackKind::midi).getId();   // not armed: played while it's selected
 
     std::vector<NoteData> notes;
     for (int i = 0; i < 64; ++i)
@@ -314,9 +315,14 @@ TEST_CASE ("MIDI playback, the synth, live MIDI and MIDI recording are real-time
     AudioEngine engine;
     engine.prepare (48000.0, 2048);
     MixerResources resources;
-    auto timeline = buildTimelineSnapshot (project, 48000.0, {}, &resources, pad);
-    timeline->recordRing = std::make_shared<RecordingRing> (std::vector<int> {}, 4096);
-    engine.setTimeline (std::move (timeline));
+    const auto recordRing = std::make_shared<RecordingRing> (std::vector<int> {}, 4096);
+    auto select = [&] (const juce::String& track)
+    {
+        auto timeline = buildTimelineSnapshot (project, 48000.0, {}, &resources, track);
+        timeline->recordRing = recordRing;
+        engine.setTimeline (std::move (timeline));
+    };
+    select (pad);
     engine.record();
 
     std::vector<float> left (2048), right (2048);
@@ -331,6 +337,11 @@ TEST_CASE ("MIDI playback, the synth, live MIDI and MIDI recording are real-time
         engine.handleIncomingMidiMessage (nullptr, juce::MidiMessage::pitchWheel (1, 8192 + block));
         engine.sendLiveMidi (juce::MidiMessage::noteOff (1, 40 + (block + 25) % 50));
         engine.sendPreviewNote (pad, 50 + block % 30, 100, block % 3 != 0);   // the piano roll
+
+        // Another track is selected and back again while keys are held; now and then, all are released.
+        if (block % 80 == 30) select (other);
+        if (block % 80 == 70) select (pad);
+        if (block % 90 == 80) engine.releaseAllNotes();
 
         if (block == 200) engine.stop();
         if (block == 250) { engine.locate (0); engine.play(); }

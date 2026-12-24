@@ -440,23 +440,15 @@ namespace
 
         void noteOff (int note) noexcept
         {
-            if (settings.voiceMode != poly)
+            removeHeld (note);
+
+            // One voice: back to the previous key still held (legato: without starting the sound
+            // again). Anything else, notes started before the voice mode was changed too, is
+            // simply let go.
+            if (auto& v = voices[0]; settings.voiceMode != poly && numHeld > 0
+                                     && v.active && ! v.fromClip && v.note == note && v.keyDown)
             {
-                removeHeld (note);
-                auto& v = voices[0];
-
-                if (! v.active || v.fromClip || v.note != note || ! v.keyDown)
-                    return;
-
-                if (numHeld > 0)
-                {
-                    // Back to the previous key still held (legato: without starting the sound again).
-                    start (v, held[(size_t) numHeld - 1], v.velocity, false, 0, settings.voiceMode == mono);
-                    return;
-                }
-
-                v.keyDown = false;
-                if (pedal) v.sustained = true; else v.letGo();
+                start (v, held[(size_t) numHeld - 1], v.velocity, false, 0, settings.voiceMode == mono);
                 return;
             }
 

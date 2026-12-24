@@ -82,6 +82,13 @@ private:
     bool started = false;
 };
 
+/** What is still held of what was played live on a track (see AudioEngine::playInstruments). */
+struct HeldLive
+{
+    std::array<bool, 128> keys {};
+    bool pedal = false, bend = false;
+};
+
 /** The audio thread's working state for one mixer channel (a track, bus or the master). It
     is kept from one snapshot to the next (by MixerResources), so fades carry on smoothly while
     you edit. Created on the UI thread. */
@@ -96,6 +103,8 @@ struct ChannelState
     // playing live has ended (its `quietUntil`).
     float midiFadeGain = 1.0f;
     std::int64_t quietBrokenUntil = -1;
+
+    HeldLive held;   // audio thread only
 
     /** Highest level (linear) per side since the UI last asked. */
     std::array<std::atomic<float>, 2> peaks {};

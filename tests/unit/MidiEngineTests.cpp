@@ -141,6 +141,119 @@ TEST_CASE ("Playing live: the selected MIDI track plays, with the sustain pedal"
     CHECK (Fixture::loudest (f.render (4096), 0, 4096) > 0.01f);
 }
 
+TEST_CASE ("What's held when another track is selected is still let go", "[midi][engine][live]")
+{
+    Fixture f;
+    edit::setInstrumentPreset (f.project, f.keys, "Organ");   // sounds for as long as it's held
+    const auto other = edit::addTrack (f.project, TrackKind::midi, -1, true, "Other").getId();
+    edit::setInstrumentType (f.project, other, "synth", "Organ");
+    edit::setVolume (f.project, other, mixer::silentDb);   // so anything heard is from "Keys"
+    f.update (f.keys);
+
+    auto send = [&f] (const juce::MidiMessage& m)   { f.engine.sendLiveMidi (m); };
+    auto stillSounds = [&f] { return Fixture::loudest (f.render (24000), 19200, 24000) > 1.0e-4f; };
+    const auto on = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100);
+    const auto off = juce::MidiMessage::noteOff (1, 60);
+    const auto pedalDown = juce::MidiMessage::controllerEvent (1, 64, 127);
+    const auto pedalUp = juce::MidiMessage::controllerEvent (1, 64, 0);
+
+    // A key.
+    send (on);
+    CHECK (stillSounds());
+    f.update (other);
+    CHECK (stillSounds());   // it's still down
+    send (off);
+    CHECK_FALSE (stillSounds());
+
+    // The pedal (its key is let go before, or after).
+    f.update (f.keys);
+    send (pedalDown);
+    send (on);
+    send (off);
+    CHECK (stillSounds());
+    f.update (other);
+    CHECK (stillSounds());
+    send (pedalUp);
+    CHECK_FALSE (stillSounds());
+
+    // From then on, the first track doesn't hear the keyboard...
+    send (pedalDown);
+    send (on);
+    CHECK_FALSE (stillSounds());
+    send (off);
+    send (pedalUp);
+
+    // ...and its pedal isn't stuck down.
+    f.update (f.keys);
+    send (on);
+    CHECK (stillSounds());
+    send (off);
+    CHECK_FALSE (stillSounds());
+}
+
+TEST_CASE ("The pitch wheel goes back to the middle on the track it was bending", "[midi][engine][live]")
+{
+    // The same note, before and after bending while another track is selected.
+    auto notes = [] (bool bend)
+    {
+        Fixture f;
+        const auto other = edit::addTrack (f.project, TrackKind::midi, -1, true, "Other").getId();
+        edit::setVolume (f.project, other, mixer::silentDb);
+        f.update (f.keys);
+
+        if (bend)
+            f.engine.sendLiveMidi (juce::MidiMessage::pitchWheel (1, 16383));
+
+        f.render (4800);
+        f.update (other);
+
+        if (bend)
+        {
+            f.engine.sendLiveMidi (juce::MidiMessage::pitchWheel (1, 12000));
+            f.render (4800);
+            f.engine.sendLiveMidi (juce::MidiMessage::pitchWheel (1, 8192));
+            f.render (4800);
+            f.engine.sendLiveMidi (juce::MidiMessage::pitchWheel (1, 0));   // from here on, only the other track bends
+        }
+
+        f.render (4800);
+        f.engine.sendPreviewNote (f.keys, 60, 100, true);
+        return f.render (24000);
+    };
+
+    auto crossings = [] (const std::vector<float>& v)
+    {
+        int n = 0;
+        for (size_t i = 4801; i < v.size(); ++i)
+            n += v[i - 1] <= 0.0f && v[i] > 0.0f ? 1 : 0;
+        return n;
+    };
+
+    const auto plain = crossings (notes (false));
+    REQUIRE (plain > 50);
+    CHECK (std::abs (crossings (notes (true)) - plain) <= 1);
+}
+
+TEST_CASE ("All notes can be released, however they were started", "[midi][engine][live]")
+{
+    Fixture f;
+    edit::setInstrumentPreset (f.project, f.keys, "Organ");
+    f.update (f.keys);
+    f.engine.sendLiveMidi (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+    f.engine.sendLiveMidi (juce::MidiMessage::controllerEvent (1, 64, 127));
+    f.engine.sendPreviewNote (f.keys, 67, 100, true);
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) > 0.01f);
+
+    f.engine.releaseAllNotes();   // (Stop, pressed when already stopped)
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) < 1.0e-4f);
+
+    // The next note plays as usual, and stops when it's let go.
+    f.engine.sendLiveMidi (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100));
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) > 0.01f);
+    f.engine.sendLiveMidi (juce::MidiMessage::noteOff (1, 62));
+    CHECK (Fixture::loudest (f.render (24000), 19200, 24000) < 1.0e-4f);
+}
+
 TEST_CASE ("Stopping playback doesn't leave notes hanging", "[midi][engine]")
 {
     Fixture f;

@@ -304,6 +304,41 @@ TEST_CASE ("Mono and legato play one note at a time, gliding between them", "[sy
     CHECK (sliding < 420.0);
 }
 
+TEST_CASE ("Letting go of a key stops the Synth's note in every voice mode, even after the mode changes", "[synth]")
+{
+    const std::array modes { (int) sy::poly, (int) sy::mono, (int) sy::legato };
+
+    for (int from : modes)
+        for (int to : modes)
+        {
+            INFO ("from mode " << from << " to mode " << to);
+            Fixture f;
+            f.set (sy::release, 10.0f);
+            f.set (sy::voiceMode, (float) from);
+            f.run (4800, { Fixture::on (60), Fixture::on (64), Fixture::on (67) });
+            REQUIRE (f.instrument->getNumSounding() > 0);
+
+            // The chord is let go after the change: nothing is left sounding.
+            f.set (sy::voiceMode, (float) to);
+            f.run (4800, { Fixture::off (67) });
+            f.run (4800, { Fixture::off (60) });
+            f.run (19200, { Fixture::off (64) });
+            CHECK (f.instrument->getNumSounding() == 0);
+        }
+
+    // A key let go while the Synth was set to Poly isn't "still held" when it's back to one voice.
+    Fixture f;
+    f.set (sy::release, 10.0f);
+    f.set (sy::voiceMode, (float) sy::mono);
+    f.run (4800, { Fixture::on (60) });
+    f.set (sy::voiceMode, (float) sy::poly);
+    f.run (4800, { Fixture::off (60) });
+    f.set (sy::voiceMode, (float) sy::mono);
+    f.run (4800, { Fixture::on (62) });
+    f.run (19200, { Fixture::off (62) });
+    CHECK (f.instrument->getNumSounding() == 0);
+}
+
 TEST_CASE ("The mod wheel opens the filter when set to Cutoff", "[synth]")
 {
     Fixture f;

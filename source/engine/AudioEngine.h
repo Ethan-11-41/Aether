@@ -64,7 +64,7 @@ struct RecordedMidiMessage
 /** A transport instruction from the UI thread to the audio thread. */
 struct TransportCommand
 {
-    enum class Type { play, stop, locate, record };
+    enum class Type { play, stop, locate, record, releaseNotes };
     Type type = Type::stop;
     Tick position = 0;
 };
@@ -102,6 +102,10 @@ public:
     void play();
     void stop();
     void locate (Tick position);
+
+    /** Silences every instrument, live notes too: a way out if a note is ever left sounding (e.g. a
+        keyboard was unplugged with a key down). */
+    void releaseAllNotes();
 
     /** Starts recording (after the count-in, if there is one; straight away if already playing)
         into the timeline's record ring (see TimelineSnapshot::recordRing). */
@@ -277,6 +281,7 @@ private:
     RecordingRing* recordingInto = nullptr;   // while recording (kept alive by the snapshot)
     std::int64_t recordedFrames = 0;
     bool stopClipNotes = false;               // playback stopped or jumped: release clip notes
+    bool releaseNotes = false;                // silence every instrument
     std::array<Segment, maxSegments> segments {};
     int numSegments = 0;
     std::array<LiveEvent, maxLiveEvents> liveEvents {};
