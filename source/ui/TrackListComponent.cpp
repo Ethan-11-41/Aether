@@ -436,7 +436,7 @@ void TrackListComponent::valueTreePropertyChanged (juce::ValueTree& tree, const 
 {
     if (property == ids::shown && tree.hasType (ids::AutomationLane))
         rebuildLanes();
-    else
+    else if (! clips::isClipOrPart (tree))
         repaintHeaders();
 }
 

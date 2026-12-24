@@ -131,24 +131,25 @@ private:
     void tidySelection();
     void updateScrollBars();
     void updateToolbar();
-    void updateTempo();
+    const TempoMap& getTempo() const;   // the project's tempo (worked out again when needed)
     void showQuantizePanel();
     void showHumanizePanel();
     void zoomToClip();
 
     void timerCallback() override;
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { modelChanged(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { modelChanged(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { modelChanged(); }
-    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override                { modelChanged(); }
-    void modelChanged();
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override   { modelChanged (tree); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child) override               { modelChanged (child); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int) override;
+    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override               { modelChanged (parent); }
+    void modelChanged (const juce::ValueTree& changed);
 
     const Theme& theme;
     Project& project;
     AudioEngine& engine;
     juce::ValueTree clipState;
-    TempoMap tempo;
+    mutable TempoMap tempoMap;   // see getTempo()
+    mutable bool tempoStale = true;
     TimelineView view;
     GridSize grid = GridSize::sixteenth;
     Tick lastLength = ticksPerQuarter / 4, fixedLength = 0;

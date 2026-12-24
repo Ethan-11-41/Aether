@@ -195,6 +195,67 @@ TEST_CASE ("Warp markers pin a moment of the audio to a beat, and can be dragged
     CHECK (warp::markersOf (f.clip()).size() == 2);
 }
 
+TEST_CASE ("Changing one warp marker of many touches only that one", "[warp]")
+{
+    // Counts what changes in the project, as undo has to remember it.
+    struct Counter final : juce::ValueTree::Listener
+    {
+        void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { ++changes; }
+        void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { ++added; }
+        void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { ++removed; }
+        int changes = 0, added = 0, removed = 0;
+    };
+
+    Fixture f;
+    std::vector<warp::Marker> markers;
+    for (int i = 0; i < 8; ++i)
+        markers.push_back ({ i * 24000, i * q });
+    edit::setWarp (f.project, f.clipId, 120.0, markers, "Straighten");
+    REQUIRE (warp::markersOf (f.clip()) == markers);
+
+    auto state = f.project.getState();
+    const auto count = [&] (auto&& work)
+    {
+        Counter counter;
+        state.addListener (&counter);
+        work();
+        state.removeListener (&counter);
+        return counter;
+    };
+
+    // Moved: one property.
+    const auto moved = count ([&] { REQUIRE (edit::moveWarpMarker (f.project, f.clipId, 3, 4 * q + 3 * q + 1000)); });
+    CHECK (moved.changes == 1);
+    CHECK (moved.added + moved.removed == 0);
+    CHECK (warp::markersOf (f.clip())[3].tick == 3 * q + 1000);
+
+    // Added between two: in its place.
+    const auto added = count ([&] { REQUIRE (edit::addWarpMarker (f.project, f.clipId, 5 * 24000 + 12000)); });
+    CHECK (added.added == 1);
+    CHECK (added.changes + added.removed == 0);
+    REQUIRE (warp::markersOf (f.clip()).size() == 9);
+    CHECK (warp::markersOf (f.clip())[6].sample == 5 * 24000 + 12000);
+
+    // Removed, and all of it undone.
+    const auto removed = count ([&] { REQUIRE (edit::removeWarpMarker (f.project, f.clipId, 6)); });
+    CHECK (removed.removed == 1);
+    CHECK (removed.changes + removed.added == 0);
+    for (int i = 0; i < 3; ++i)
+        f.project.getUndoManager().undo();
+    CHECK (warp::markersOf (f.clip()) == markers);
+
+    // Others entirely (fewer, then more): what's stored is what was asked for.
+    const std::vector<warp::Marker> fewer { { 0, 0 }, { 50000, 2 * q }, { 7 * 24000, 7 * q } };
+    edit::setWarp (f.project, f.clipId, 120.0, fewer, "Straighten");
+    CHECK (warp::markersOf (f.clip()) == fewer);
+    edit::setWarp (f.project, f.clipId, 120.0, markers, "Straighten");
+    CHECK (warp::markersOf (f.clip()) == markers);
+    REQUIRE (edit::clearWarpMarkers (f.project, f.clipId));
+    CHECK (warp::markersOf (f.clip()).empty());
+    f.project.getUndoManager().undo();
+    CHECK (warp::markersOf (f.clip()) == markers);
+}
+
 TEST_CASE ("Transposing a clip changes its pitch, following the tempo or not", "[warp]")
 {
     Fixture f;

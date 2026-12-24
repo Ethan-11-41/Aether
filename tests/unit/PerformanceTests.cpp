@@ -16,7 +16,10 @@
 #include "model/ClipEdits.h"
 #include "model/EditCommands.h"
 #include "model/MidiClips.h"
+#include "model/MidiTiming.h"
 #include "model/Mixer.h"
+#include "model/NoteEdits.h"
+#include "model/Warp.h"
 #include "ui/MixerComponent.h"
 #include "ui/TimelineComponent.h"
 #include "ui/TrackListComponent.h"
@@ -190,6 +193,70 @@ TEST_CASE ("Changing a 50-track project updates the engine quickly", "[performan
 
     if (checkTimes)
         CHECK (average < 15.0);
+}
+
+TEST_CASE ("Edits to thousands of notes or hundreds of markers feel instant", "[performance][engine][ui]")
+{
+    // With everything that follows the project's changes attached: the engine, the timeline, the
+    // track list and the mixer. (Each used to react to every note on its own: 2000 times.)
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    BigProject big;
+    const auto theme = ui::Theme::dark();
+    AudioEngine engine;
+    engine.prepare (rate, blockSize);
+    AudioFileCache cache;
+    const ProjectLocation nowhere;
+    TimelineSync sync (big.project, engine, cache, [nowhere] { return nowhere; });
+
+    ui::TrackListComponent trackList { theme, big.project };
+    juce::Viewport viewport;
+    viewport.setViewedComponent (&trackList, false);
+    viewport.setBounds (0, 0, 300, 800);
+    ui::TimelineComponent timeline (theme, big.project, engine, cache, [nowhere] { return nowhere; }, viewport, trackList);
+    timeline.setBounds (0, 0, 1600, 800);
+    ui::MixerComponent mixerPanel (theme, big.project, trackList);
+    mixerPanel.setBounds (0, 0, 1600, 300);
+
+    // 2000 notes a little off the grid, and a recording with a warp marker on each of 480 beats.
+    std::vector<NoteData> played;
+    for (int i = 0; i < 2000; ++i)
+        played.push_back ({ 40 + i % 40, 90, (Tick) i * (ticksPerQuarter / 4) + 1000 + (i * 7919) % 9000, ticksPerQuarter / 5 });
+
+    const auto keys = edit::addTrack (big.project, TrackKind::midi).getId();
+    const auto notes = edit::addMidiClip (big.project, keys, "Keys", 0, 520 * ticksPerQuarter, played);
+    const auto voice = edit::addTrack (big.project, TrackKind::audio).getId();
+    const auto take = edit::addAudioClip (big.project, voice, { "Audio/take.wav", "take", rate, 480 * 24000 }, 0);
+
+    std::vector<warp::Marker> markers;
+    for (int beat = 0; beat < 480; ++beat)
+        markers.push_back ({ beat * 24000, beat * ticksPerQuarter });
+
+    const auto time = [&] (const juce::String& what, auto&& work)
+    {
+        sync.flush();
+        const auto start = nowMs();
+        work();
+        sync.flush();   // (what the message loop does next)
+        const auto elapsed = nowMs() - start;
+        report (what, elapsed, elapsed);
+
+        if (checkTimes)
+            CHECK (elapsed < 60.0);
+    };
+
+    auto& undo = big.project.getUndoManager();
+    time ("Quantizing 2000 notes", [&] { edit::quantizeClips (big.project, { notes }, GridSize::sixteenth, 1.0, 0.0, false); });
+    time ("Undoing that", [&] { undo.undo(); });
+    time ("Writing 480 warp markers", [&] { edit::setWarp (big.project, take, 120.0, markers, "Straighten"); });
+
+    undo.beginNewTransaction ("Drag");
+    time ("30 steps of dragging one of them", [&]
+    {
+        for (int step = 1; step <= 30; ++step)
+            edit::moveWarpMarker (big.project, take, 200, 200 * ticksPerQuarter + step * 1000, false);
+    });
+    time ("Undoing that", [&] { undo.undo(); });
+    CHECK (warp::markersOf (clips::findClip (big.project, take)) == markers);
 }
 
 TEST_CASE ("The timeline, track list and mixer draw 50 tracks quickly", "[performance][ui]")

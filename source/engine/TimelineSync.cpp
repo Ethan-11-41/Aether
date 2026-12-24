@@ -632,8 +632,10 @@ void TimelineSync::timerCallback()
 
 void TimelineSync::update()
 {
-    // Rebuilding is cheap (small lists, no audio is copied), so do it on every change: dragging
-    // a clip or a tempo point then updates the sound immediately.
+    cancelPendingUpdate();   // this is it
+
+    // Rebuilding is cheap (small lists, no audio is copied), so it's done after every edit:
+    // dragging a clip or a tempo point updates the sound immediately.
     const auto where = location();
     std::set<juce::String> requested;
     AudioResolver resolver = [this, where, &requested] (const juce::String& relativePath)

@@ -72,7 +72,7 @@ private:
         juce::Rectangle<int> bounds;
     };
 
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { refresh(); }
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override   { if (! clips::isClipOrPart (tree)) refresh(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override       { checkStillThere(); }
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { checkStillThere(); }
     void timerCallback() override;

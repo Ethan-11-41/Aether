@@ -104,6 +104,12 @@ juce::Array<Clip> clips::allClips (const Project& project)
     return result;
 }
 
+bool clips::isClipOrPart (const juce::ValueTree& node)
+{
+    return node.hasType (ids::Note) || node.hasType (ids::WarpMarker) || node.hasType (ids::Clip)
+           || node.hasType (ids::Clips) || node.hasType (ids::PlayedTiming);
+}
+
 juce::int64 clips::minimumLength (const Clip& clip)
 {
     if (clip.isMidi())

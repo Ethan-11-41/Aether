@@ -3,6 +3,7 @@
 
 #include "EffectEditor.h"
 #include "dsp/EffectTypes.h"
+#include "model/ClipEdits.h"
 #include "model/EditCommands.h"
 #include "model/Mixer.h"
 
@@ -634,8 +635,17 @@ void MixerComponent::rebuild()
     resized();
 }
 
+void MixerComponent::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&)
+{
+    if (! clips::isClipOrPart (tree))
+        repaintStrips();
+}
+
 void MixerComponent::treeChildrenChanged (const juce::ValueTree& parent)
 {
+    if (clips::isClipOrPart (parent))
+        return;
+
     if (parent == project.getTracksNode())
     {
         rebuild();

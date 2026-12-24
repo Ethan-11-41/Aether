@@ -64,10 +64,14 @@ std::unique_ptr<TimelineSnapshot> buildTimelineSnapshot (const Project& project,
     Also tells the file cache the engine's sample rate, and tidies up old snapshots.
     UI thread only.
 
+    A snapshot is built once per edit, right after it (on the next turn of the message loop), not
+    for each of its changes: quantizing a clip can move thousands of notes.
+
     When it is destroyed (the project closes), playback stops and the engine goes back to an
     empty timeline. */
 class TimelineSync final : private juce::ValueTree::Listener,
                            private juce::ChangeListener,
+                           private juce::AsyncUpdater,
                            private juce::Timer
 {
 public:
@@ -77,6 +81,9 @@ public:
 
     /** Sends the current timeline to the engine now. */
     void update();
+
+    /** Sends changes the engine doesn't have yet, if any, without waiting for the message loop. */
+    void flush()   { handleUpdateNowIfNeeded(); }
 
     /** A mixer channel's highest level (linear, left and right) since the last call, for meters.
         `channelId` is a track id or mixer::masterId. */
@@ -104,11 +111,12 @@ public:
     const PartLoop& getPartLoop() const noexcept   { return partLoop; }
 
 private:
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override  { update(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { update(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { update(); }
-    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override                { update(); }
-    void changeListenerCallback (juce::ChangeBroadcaster*) override                       { update(); }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override  { triggerAsyncUpdate(); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { triggerAsyncUpdate(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { triggerAsyncUpdate(); }
+    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override                { triggerAsyncUpdate(); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override                       { triggerAsyncUpdate(); }
+    void handleAsyncUpdate() override                                                     { update(); }
     void timerCallback() override;
 
     Project& project;

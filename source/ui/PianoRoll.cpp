@@ -78,9 +78,9 @@ public:
 
         g.setFont (juce::FontOptions (12.0f));
 
-        for (int bar = std::max (0, owner.tempo.ticksToBarBeat (owner.view.getViewStart()).bar); bar < 100000; ++bar)
+        for (int bar = std::max (0, owner.getTempo().ticksToBarBeat (owner.view.getViewStart()).bar); bar < 100000; ++bar)
         {
-            const auto x = (int) owner.view.tickToX (owner.tempo.barToTicks (bar));
+            const auto x = (int) owner.view.tickToX (owner.getTempo().barToTicks (bar));
             if (x > getWidth())
                 break;
 
@@ -612,7 +612,7 @@ private:
     void drawTimeLines (juce::Graphics& g) const
     {
         const auto& t = owner.theme;
-        const auto& map = owner.tempo;
+        const auto& map = owner.getTempo();
         const auto height = (float) getHeight();
 
         for (int bar = std::max (0, map.ticksToBarBeat (owner.view.getViewStart()).bar); bar < 100000; ++bar)
@@ -1070,7 +1070,6 @@ PianoRoll::PianoRoll (const Theme& themeToUse, Project& projectToEdit, AudioEngi
 
     setWantsKeyboardFocus (true);
     project.getState().addListener (this);
-    updateTempo();
     updateToolbar();
     setSize (1000, 640);
     scrollToPitch (60);
@@ -1181,7 +1180,7 @@ juce::Point<int> PianoRoll::positionOf (Tick contentTick, int pitch) const
 
 Tick PianoRoll::stepAt (Tick timelineTick) const
 {
-    const auto step = gridStepAt (tempo, timelineTick, grid);
+    const auto step = gridStepAt (getTempo(), timelineTick, grid);
     return step > 0 ? step : ticksPerQuarter / 4;
 }
 
@@ -1190,14 +1189,14 @@ Tick PianoRoll::snapDown (Tick timelineTick, const juce::ModifierKeys& mods) con
     if (mods.isAltDown() || grid == GridSize::off)
         return timelineTick;
 
-    const auto barStart = tempo.barToTicks (tempo.ticksToBarBeat (timelineTick).bar);
+    const auto barStart = getTempo().barToTicks (getTempo().ticksToBarBeat (timelineTick).bar);
     const auto step = stepAt (timelineTick);
     return barStart + (timelineTick - barStart) / step * step;
 }
 
 Tick PianoRoll::snapNearest (Tick timelineTick, const juce::ModifierKeys& mods) const
 {
-    return mods.isAltDown() ? timelineTick : snapToGrid (tempo, timelineTick, grid);
+    return mods.isAltDown() ? timelineTick : snapToGrid (getTempo(), timelineTick, grid);
 }
 
 int PianoRoll::songKey() const      { return juce::jlimit (0, 11, (int) project.getState()[ids::songKey]); }
@@ -1355,8 +1354,8 @@ void PianoRoll::humanize()
     if (! clip.isValid())
         return;
 
-    const auto startSeconds = tempo.ticksToSeconds (clip.getStart());
-    const auto timing = tempo.secondsToTicks (startSeconds + humanizeSettings.timingMs / 1000.0) - clip.getStart();
+    const auto startSeconds = getTempo().ticksToSeconds (clip.getStart());
+    const auto timing = getTempo().secondsToTicks (startSeconds + humanizeSettings.timingMs / 1000.0) - clip.getStart();
     juce::Random random;
     edit::humanizeNotes (project, targets, timing, humanizeSettings.velocity, random);
 }
@@ -1523,17 +1522,23 @@ void PianoRoll::updateToolbar()
         c->setEnabled (clip.isValid());
 }
 
-void PianoRoll::updateTempo()
+const TempoMap& PianoRoll::getTempo() const
 {
-    tempo = timeline::buildTempoMap (project);
+    if (tempoStale)
+    {
+        tempoMap = timeline::buildTempoMap (project);
+        tempoStale = false;
+    }
+
+    return tempoMap;
 }
 
 void PianoRoll::updateScrollBars()
 {
     const auto clip = getClip();
-    Tick end = tempo.barToTicks (8);
+    Tick end = getTempo().barToTicks (8);
     if (clip.isValid())
-        end = std::max (end, clip.getStart() + clip.getLengthTicks() + tempo.barToTicks (4));
+        end = std::max (end, clip.getStart() + clip.getLengthTicks() + getTempo().barToTicks (4));
 
     const auto visible = (double) view.ticksForWidth (noteGrid->getWidth());
     hScroll.setRangeLimits (0.0, std::max ((double) end, (double) view.getViewStart() + visible), juce::dontSendNotification);
@@ -1557,7 +1562,7 @@ void PianoRoll::scrollBarMoved (juce::ScrollBar* bar, double newRangeStart)
     }
 }
 
-void PianoRoll::modelChanged()
+void PianoRoll::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int)
 {
     // The clip was deleted (or its adding undone): nothing to edit any more.
     if (clipState.isValid() && clipState.getRoot() != project.getState())
@@ -1570,8 +1575,17 @@ void PianoRoll::modelChanged()
             onClipChanged();
     }
 
-    tidySelection();
-    updateTempo();
+    if (child.hasType (ids::Note))
+        tidySelection();
+
+    modelChanged (child);
+}
+
+void PianoRoll::modelChanged (const juce::ValueTree& changed)
+{
+    if (changed.hasType (ids::TempoPoint) || changed.hasType (ids::Tempo) || changed.hasType (ids::TimeSignature)
+        || changed.hasType (ids::TimeSignatures))
+        tempoStale = true;
 
     if (! repaintPending)
     {

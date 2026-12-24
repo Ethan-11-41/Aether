@@ -57,6 +57,9 @@ namespace
         /** Runs the engine for `samples`, with the microphone on input 1, and returns the left output. */
         std::vector<float> run (int samples)
         {
+            if (sync != nullptr)
+                sync->flush();   // (as the message loop does after each edit)
+
             std::vector<float> out;
             std::vector<float> mic (block), silence (block), left (block), right (block);
 

@@ -50,7 +50,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& colours = owner.theme;
-        const auto& tempo = owner.tempoMap;
+        const auto& tempo = owner.getTempo();
         const auto& viewState = owner.view;
         g.fillAll (colours.panel);
 
@@ -218,9 +218,9 @@ public:
 
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
 
-        for (const auto& sig : owner.tempoMap.getTimeSignatures())
+        for (const auto& sig : owner.getTempo().getTimeSignatures())
         {
-            const auto x = (float) owner.view.tickToX (owner.tempoMap.barToTicks (sig.bar));
+            const auto x = (float) owner.view.tickToX (owner.getTempo().barToTicks (sig.bar));
             if (x > (float) getWidth())
                 break;
 
@@ -238,13 +238,13 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         const auto tick = owner.view.xToTick (e.x);
-        const auto bar = std::max (0, owner.tempoMap.ticksToBarBeat (tick).bar);
+        const auto bar = std::max (0, owner.getTempo().ticksToBarBeat (tick).bar);
 
         // Clicked on a marker?
         const TimeSignature* clicked = nullptr;
-        for (const auto& sig : owner.tempoMap.getTimeSignatures())
+        for (const auto& sig : owner.getTempo().getTimeSignatures())
         {
-            const auto x = owner.view.tickToX (owner.tempoMap.barToTicks (sig.bar));
+            const auto x = owner.view.tickToX (owner.getTempo().barToTicks (sig.bar));
             if (e.x >= x && e.x <= x + 42)
                 clicked = &sig;
         }
@@ -311,7 +311,7 @@ public:
         if (! dragging)
             range = computeRange();
 
-        const auto& points = owner.tempoMap.getTempoPoints();
+        const auto& points = owner.getTempo().getTempoPoints();
 
         // The tempo line.
         juce::Path line;
@@ -435,7 +435,7 @@ private:
     Range computeRange() const
     {
         double lo = 1.0e9, hi = 0.0;
-        for (const auto& p : owner.tempoMap.getTempoPoints())
+        for (const auto& p : owner.getTempo().getTempoPoints())
         {
             lo = std::min (lo, p.bpm);
             hi = std::max (hi, p.bpm);
@@ -464,7 +464,7 @@ private:
 
     int pointAt (juce::Point<float> position) const
     {
-        const auto& points = owner.tempoMap.getTempoPoints();
+        const auto& points = owner.getTempo().getTempoPoints();
 
         for (int i = (int) points.size(); --i >= 0;)
         {
@@ -483,7 +483,7 @@ private:
 
         if (index >= 0)
         {
-            const auto& points = owner.tempoMap.getTempoPoints();
+            const auto& points = owner.getTempo().getTempoPoints();
             const auto& point = points[(size_t) index];
             const auto isLast = index == (int) points.size() - 1;
 
@@ -504,7 +504,7 @@ private:
         else
         {
             const auto tick = std::max<Tick> (ticksPerQuarter, owner.snap (owner.view.xToTick (e.x), e.mods));
-            const auto bpm = owner.tempoMap.tempoAt (tick);
+            const auto bpm = owner.getTempo().tempoAt (tick);
             menu.addItem ("Add a tempo change here", [&proj, tick, bpm] { edit::addTempoChange (proj, tick, bpm); });
         }
 
@@ -513,7 +513,7 @@ private:
 
     void askForTempo (int index)
     {
-        const auto& points = owner.tempoMap.getTempoPoints();
+        const auto& points = owner.getTempo().getTempoPoints();
         if (! juce::isPositiveAndBelow (index, (int) points.size()))
             return;
 
@@ -793,7 +793,7 @@ public:
         }
 
         auto& proj = owner.project;
-        const auto& tempo = owner.tempoMap;
+        const auto& tempo = owner.getTempo();
         const auto tick = owner.view.xToTick (e.x);
         auto clip = clips::findClip (proj, drag.clipId);
 
@@ -963,7 +963,7 @@ private:
 
     float xForClipPosition (const Clip& clip, double samplesIn) const
     {
-        return (float) owner.view.tickToX ((Tick) std::llround (warp::ClipTiming (clip).tickAt (owner.tempoMap, samplesIn)));
+        return (float) owner.view.tickToX ((Tick) std::llround (warp::ClipTiming (clip).tickAt (owner.getTempo(), samplesIn)));
     }
 
     /** The clip's box on screen (empty if it isn't showing). */
@@ -992,7 +992,7 @@ private:
         {
             const auto played = (double) (markers[(size_t) i].sample - clip.getOffset());
             if (played > 0.0 && played < (double) clip.getDuration())
-                result.emplace_back (i, (float) owner.view.tickToX ((Tick) std::llround (timing.tickAt (owner.tempoMap, played))));
+                result.emplace_back (i, (float) owner.view.tickToX ((Tick) std::llround (timing.tickAt (owner.getTempo(), played))));
         }
 
         return result;
@@ -1001,7 +1001,7 @@ private:
     void addWarpMarkerAt (const Clip& clip, Tick tick)
     {
         const warp::ClipTiming timing (clip);
-        const auto played = timing.playedAt (owner.tempoMap, (double) tick);
+        const auto played = timing.playedAt (owner.getTempo(), (double) tick);
         edit::addWarpMarker (owner.project, clip.getId(), (juce::int64) std::llround (timing.fileSampleAt (played)));
     }
 
@@ -1032,7 +1032,7 @@ private:
             for (const auto& clip : clips::clipsOnTrack (track.getState()))
             {
                 const auto x1 = (float) owner.view.tickToX (clip.getStart());
-                const auto x2 = (float) owner.view.tickToX (clip.getEnd (owner.tempoMap));
+                const auto x2 = (float) owner.view.tickToX (clip.getEnd (owner.getTempo()));
 
                 if (x2 < -2.0f || x1 > (float) getWidth() + 2.0f)
                     continue;
@@ -1226,7 +1226,7 @@ private:
             return;
         }
 
-        const auto& tempo = owner.tempoMap;
+        const auto& tempo = owner.getTempo();
         const warp::ClipTiming timing (clip);
         const auto gain = std::pow (10.0f, (float) clip.getGainDb() / 20.0f);
         const auto centre = area.getCentreY();
@@ -1758,7 +1758,7 @@ TimelineComponent::TimelineComponent (const Theme& themeToUse, Project& projectT
     host.focusTrack = [this] (const juce::String& trackId) { trackList.focusTrack (trackId); };
     host.describeTime = [this] (Tick tick)
     {
-        const auto position = tempoMap.ticksToBarBeat (tick);
+        const auto position = getTempo().ticksToBarBeat (tick);
         return "bar " + juce::String (position.bar + 1) + ", beat " + juce::String (position.beat + 1);
     };
     automationArea = std::make_unique<AutomationLaneArea> (theme, project, std::move (host));
@@ -1776,7 +1776,7 @@ TimelineComponent::TimelineComponent (const Theme& themeToUse, Project& projectT
 
     state.addListener (this);
     audioFiles.addChangeListener (this);
-    rebuildTempoMap();
+    updateScrollBar();
     startTimerHz (30);
 }
 
@@ -1793,30 +1793,52 @@ juce::File TimelineComponent::resolve (const juce::String& relativePath) const
     return resolveClipFile (location(), relativePath);
 }
 
-void TimelineComponent::projectChanged()
+void TimelineComponent::projectChanged (const juce::ValueTree& changed)
+{
+    if (changed.hasType (ids::TempoPoint) || changed.hasType (ids::Tempo) || changed.hasType (ids::TimeSignature)
+        || changed.hasType (ids::TimeSignatures))
+        tempoStale = true;
+
+    triggerAsyncUpdate();
+}
+
+void TimelineComponent::handleAsyncUpdate()
+{
+    updateScrollBar();
+    repaintAll();
+}
+
+void TimelineComponent::valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int)
 {
     // Forget selected clips that no longer exist (deleted, or undone).
-    juce::StringArray stillThere;
-    for (const auto& id : selectedClips)
-        if (clips::findClip (project, id).isValid())
-            stillThere.add (id);
+    if (child.hasType (ids::Clip) || child.hasType (ids::Track))
+    {
+        juce::StringArray stillThere;
+        for (const auto& id : selectedClips)
+            if (clips::findClip (project, id).isValid())
+                stillThere.add (id);
 
-    if (stillThere != selectedClips)
-        setSelection (stillThere);
+        if (stillThere != selectedClips)
+            setSelection (stillThere);
+    }
 
-    rebuildTempoMap();
+    projectChanged (child);
+}
+
+const TempoMap& TimelineComponent::getTempo() const
+{
+    if (tempoStale)
+    {
+        tempoMap = timeline::buildTempoMap (project);
+        tempoStale = false;
+    }
+
+    return tempoMap;
 }
 
 void TimelineComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     trackLanes->repaint();   // audio files finished loading: draw their waveforms
-}
-
-void TimelineComponent::rebuildTempoMap()
-{
-    tempoMap = timeline::buildTempoMap (project);
-    updateScrollBar();
-    repaintAll();
 }
 
 void TimelineComponent::repaintAll()
@@ -1856,7 +1878,7 @@ void TimelineComponent::toggleSnap()
 Tick TimelineComponent::snap (Tick tick, const juce::ModifierKeys& mods) const
 {
     // Hold Alt for exact positions.
-    return mods.isAltDown() ? tick : snapToGrid (tempoMap, tick, grid);
+    return mods.isAltDown() ? tick : snapToGrid (getTempo(), tick, grid);
 }
 
 //==============================================================================
@@ -1904,7 +1926,7 @@ bool TimelineComponent::splitClipsAtPlayhead()
 
     for (const auto& clip : candidates)
     {
-        if (! clip.isValid() || position <= clip.getStart() || position >= clip.getEnd (tempoMap))
+        if (! clip.isValid() || position <= clip.getStart() || position >= clip.getEnd (getTempo()))
             continue;
 
         if (first)
@@ -1978,8 +2000,8 @@ void TimelineComponent::nudge (int direction, bool fine)
     {
         // Nothing selected: move the playhead instead.
         const auto position = engine.getTransportStatus().position;
-        engine.locate (fine ? tempoMap.secondsToTicks (tempoMap.ticksToSeconds (position) + direction * nudgeSeconds)
-                            : moveByGridSteps (tempoMap, position, stepGrid, direction));
+        engine.locate (fine ? getTempo().secondsToTicks (getTempo().ticksToSeconds (position) + direction * nudgeSeconds)
+                            : moveByGridSteps (getTempo(), position, stepGrid, direction));
         return;
     }
 
@@ -1992,8 +2014,8 @@ void TimelineComponent::nudge (int direction, bool fine)
     if (earliest == std::numeric_limits<Tick>::max())
         return;
 
-    const auto target = fine ? tempoMap.secondsToTicks (tempoMap.ticksToSeconds (earliest) + direction * nudgeSeconds)
-                             : moveByGridSteps (tempoMap, earliest, stepGrid, direction);
+    const auto target = fine ? getTempo().secondsToTicks (getTempo().ticksToSeconds (earliest) + direction * nudgeSeconds)
+                             : moveByGridSteps (getTempo(), earliest, stepGrid, direction);
     const auto delta = std::max<Tick> (target, 0) - earliest;
 
     if (delta == 0)
@@ -2033,7 +2055,7 @@ void TimelineComponent::fileDragEnter (const juce::StringArray& files, int x, in
 void TimelineComponent::fileDragMove (const juce::StringArray&, int x, int y)
 {
     dropRow = std::max (0, trackRowAt (y));
-    dropTick = std::max<Tick> (0, snapToGrid (tempoMap, view.xToTick (x), grid));
+    dropTick = std::max<Tick> (0, snapToGrid (getTempo(), view.xToTick (x), grid));
     trackLanes->repaint();
 }
 
@@ -2066,14 +2088,14 @@ void TimelineComponent::drawGrid (juce::Graphics& g, juce::Rectangle<int> area, 
     const auto beatColour = theme.outline.withAlpha (strong ? 0.45f : 0.22f);
     const auto top = (float) area.getY(), bottom = (float) area.getBottom();
 
-    const auto pixelsPerBar = view.getPixelsPerQuarter() * (double) tempoMap.barLengthAt (view.getViewStart()) / (double) ticksPerQuarter;
+    const auto pixelsPerBar = view.getPixelsPerQuarter() * (double) getTempo().barLengthAt (view.getViewStart()) / (double) ticksPerQuarter;
     int barStep = 1;
     while (pixelsPerBar * barStep < 8.0)
         barStep *= 2;
 
-    for (int bar = std::max (0, tempoMap.ticksToBarBeat (view.getViewStart()).bar); bar < 100000; ++bar)
+    for (int bar = std::max (0, getTempo().ticksToBarBeat (view.getViewStart()).bar); bar < 100000; ++bar)
     {
-        const auto barTick = tempoMap.barToTicks (bar);
+        const auto barTick = getTempo().barToTicks (bar);
         const auto x = (float) view.tickToX (barTick);
 
         if (x > (float) area.getRight())
@@ -2086,13 +2108,13 @@ void TimelineComponent::drawGrid (juce::Graphics& g, juce::Rectangle<int> area, 
         }
 
         // Beat lines, if there's room for them.
-        const auto beat = tempoMap.beatLengthAt (barTick);
+        const auto beat = getTempo().beatLengthAt (barTick);
         const auto pixelsPerBeat = view.getPixelsPerQuarter() * (double) beat / (double) ticksPerQuarter;
 
         if (pixelsPerBeat >= 12.0)
         {
             g.setColour (beatColour);
-            const auto barLength = tempoMap.barLengthAt (barTick);
+            const auto barLength = getTempo().barLengthAt (barTick);
 
             for (Tick t = barTick + beat; t < barTick + barLength; t += beat)
                 g.drawVerticalLine ((int) std::floor (view.tickToX (t)), top + (strong ? (bottom - top) * 0.55f : 0.0f), bottom);
@@ -2106,12 +2128,12 @@ juce::String TimelineComponent::createMidiClipAt (int row, Tick position)
         return {};
 
     const auto track = project.getTrack (row);
-    const auto bar = tempoMap.ticksToBarBeat (std::max<Tick> (0, position)).bar;
-    const auto start = tempoMap.barToTicks (bar);
+    const auto bar = getTempo().ticksToBarBeat (std::max<Tick> (0, position)).bar;
+    const auto start = getTempo().barToTicks (bar);
     // On a drum track, a new clip is a one-bar pattern that repeats when it's made longer.
     const auto id = drumpattern::isDrumTrack (project, track.getId())
-                        ? edit::addPattern (project, track.getId(), start, tempoMap.barLengthAt (start), "Beat")
-                        : edit::addMidiClip (project, track.getId(), track.getName(), start, tempoMap.barLengthAt (start), {});
+                        ? edit::addPattern (project, track.getId(), start, getTempo().barLengthAt (start), "Beat")
+                        : edit::addMidiClip (project, track.getId(), track.getName(), start, getTempo().barLengthAt (start), {});
 
     if (id.isNotEmpty())
     {
@@ -2130,13 +2152,13 @@ void TimelineComponent::zoomOut()  { view.zoomBy (1.0 / 1.5, getWidth() * 0.5); 
 void TimelineComponent::updateScrollBar()
 {
     // Enough room for everything in the song, plus some empty bars to work in.
-    Tick contentEnd = tempoMap.barToTicks (64);
+    Tick contentEnd = getTempo().barToTicks (64);
     contentEnd = std::max (contentEnd, timeline::getLoop (project).end);
-    for (const auto& p : tempoMap.getTempoPoints())
+    for (const auto& p : getTempo().getTempoPoints())
         contentEnd = std::max (contentEnd, p.tick);
     for (const auto& clip : clips::allClips (project))
-        contentEnd = std::max (contentEnd, clip.getEnd (tempoMap));
-    contentEnd += tempoMap.barToTicks (16);
+        contentEnd = std::max (contentEnd, clip.getEnd (getTempo()));
+    contentEnd += getTempo().barToTicks (16);
 
     const auto visible = (double) view.ticksForWidth (getWidth());
     const auto start = (double) view.getViewStart();

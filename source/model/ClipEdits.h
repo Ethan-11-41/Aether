@@ -45,6 +45,10 @@ namespace clips
     juce::Array<Clip> clipsOnTrack (const juce::ValueTree& trackState);
     juce::Array<Clip> allClips (const Project& project);
 
+    /** True for a clip or something inside one (a note, a warp marker). Panels that don't show
+        clips needn't react when these change, which they can do by the thousand. */
+    bool isClipOrPart (const juce::ValueTree& node);
+
     /** The shortest a clip can be made: 10 ms. */
     juce::int64 minimumLength (const Clip& clip);
 }

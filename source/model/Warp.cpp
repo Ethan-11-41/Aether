@@ -26,20 +26,52 @@ namespace
             node.setProperty (property, value, &project.getUndoManager());
     }
 
+    /** Gives a clip these markers, changing only those that differ: a long recording has hundreds,
+        and dragging one of them should be one small change (and one small thing to undo). */
     void writeMarkers (Project& project, juce::ValueTree clip, const std::vector<warp::Marker>& markers)
     {
         auto& undo = project.getUndoManager();
 
-        for (int i = clip.getNumChildren(); --i >= 0;)
-            if (clip.getChild (i).hasType (ids::WarpMarker))
-                clip.removeChild (i, &undo);
+        std::vector<juce::ValueTree> nodes;
+        for (auto child : clip)
+            if (child.hasType (ids::WarpMarker))
+                nodes.push_back (child);
 
-        for (const auto& m : markers)
+        const auto isSame = [] (const juce::ValueTree& node, const warp::Marker& m)
+        {
+            return (juce::int64) node[ids::sample] == m.sample && (juce::int64) node[ids::tick] == (juce::int64) m.tick;
+        };
+
+        // The same at the start and at the end; what's between has changed.
+        size_t first = 0, nodesEnd = nodes.size(), markersEnd = markers.size();
+
+        while (first < nodesEnd && first < markersEnd && isSame (nodes[first], markers[first]))
+            ++first;
+
+        while (nodesEnd > first && markersEnd > first && isSame (nodes[nodesEnd - 1], markers[markersEnd - 1]))
+        {
+            --nodesEnd;
+            --markersEnd;
+        }
+
+        for (; first < nodesEnd && first < markersEnd; ++first)
+        {
+            set (project, nodes[first], ids::sample, markers[first].sample);
+            set (project, nodes[first], ids::tick, (juce::int64) markers[first].tick);
+        }
+
+        for (auto i = nodesEnd; i > first; --i)
+            clip.removeChild (nodes[i - 1], &undo);
+
+        auto index = nodesEnd < nodes.size() ? clip.indexOf (nodes[nodesEnd])
+                                             : first > 0 ? clip.indexOf (nodes[first - 1]) + 1 : clip.getNumChildren();
+
+        for (; first < markersEnd; ++first)
         {
             juce::ValueTree node (ids::WarpMarker);
-            node.setProperty (ids::sample, m.sample, nullptr);
-            node.setProperty (ids::tick, (juce::int64) m.tick, nullptr);
-            clip.appendChild (node, &undo);
+            node.setProperty (ids::sample, markers[first].sample, nullptr);
+            node.setProperty (ids::tick, (juce::int64) markers[first].tick, nullptr);
+            clip.addChild (node, index++, &undo);
         }
     }
 

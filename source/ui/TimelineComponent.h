@@ -41,6 +41,7 @@ class TimelineComponent final : public juce::Component,
                                 private juce::ValueTree::Listener,
                                 private juce::ScrollBar::Listener,
                                 private juce::ChangeListener,
+                                private juce::AsyncUpdater,
                                 private juce::Timer
 {
 public:
@@ -169,7 +170,6 @@ private:
     friend class TempoLane;
     friend class TrackLanes;
 
-    void rebuildTempoMap();
     void updateScrollBar();
     void repaintAll();
     int playheadX() const;
@@ -183,11 +183,15 @@ private:
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override  { projectChanged(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { projectChanged(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { projectChanged(); }
-    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override                { projectChanged(); }
-    void projectChanged();
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override  { projectChanged (tree); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& child) override              { projectChanged (child); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& child, int) override;
+    void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override              { projectChanged (parent); }
+    void projectChanged (const juce::ValueTree& changed);
+    void handleAsyncUpdate() override;   // drawn again once for all of an edit's changes
+
+    /** The project's tempo (worked out again when needed). */
+    const TempoMap& getTempo() const;
 
     const Theme& theme;
     Project& project;
@@ -199,7 +203,8 @@ private:
     juce::ValueTree state;
 
     TimelineView view;
-    TempoMap tempoMap;   // a copy of the project's tempo, for drawing
+    mutable TempoMap tempoMap;        // a copy of the project's tempo: see getTempo()
+    mutable bool tempoStale = true;
 
     GridSize grid = GridSize::beat, lastGrid = GridSize::beat;
     juce::StringArray selectedClips;

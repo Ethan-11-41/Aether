@@ -60,7 +60,7 @@ private:
     void repaintStrips();
     void updateInsertRows();
 
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { repaintStrips(); }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override        { treeChildrenChanged (parent); }
     void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override { treeChildrenChanged (parent); }
     void valueTreeChildOrderChanged (juce::ValueTree& parent, int, int) override         { treeChildrenChanged (parent); }

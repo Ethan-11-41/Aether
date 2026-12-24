@@ -86,9 +86,10 @@ private:
     void refresh();
     ParameterKnob* makeKnob (const juce::String& id);
 
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { refresh(); }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { refresh(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { refresh(); }
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override   { changed (tree); }
+    void valueTreeChildAdded (juce::ValueTree& parent, juce::ValueTree&) override             { changed (parent); }
+    void valueTreeChildRemoved (juce::ValueTree& parent, juce::ValueTree&, int) override      { changed (parent); }
+    void changed (const juce::ValueTree& node)   { if (! clips::isClipOrPart (node)) refresh(); }
     void timerCallback() override;
 
     const Theme& theme;

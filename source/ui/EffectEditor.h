@@ -6,6 +6,7 @@
 
 #include "MixerControls.h"
 #include "dsp/EffectTypes.h"
+#include "model/ClipEdits.h"
 
 namespace aether::ui
 {
@@ -49,7 +50,7 @@ public:
     void resized() override;
 
 private:
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { refresh(); }
+    void valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier&) override   { if (! clips::isClipOrPart (tree)) refresh(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override       { closeIfGone(); }
     void refresh();
     void closeIfGone();
