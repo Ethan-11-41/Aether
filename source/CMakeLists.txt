@@ -154,13 +154,14 @@ target_link_libraries(aether_core
     PRIVATE aether_warnings)
 target_compile_definitions(aether_core PUBLIC AETHER_VERSION_STRING="${PROJECT_VERSION}")
 
-# Time-stretching (Signalsmith Stretch, see CREDITS.md): only dsp/TimeStretch.cpp uses it. It's a
-# lot of number-crunching, so that file is optimised even in Debug builds (GCC/Clang; Windows
-# builds are Release anyway), and its headers' warnings are not Aether's.
+# Time-stretching (Signalsmith Stretch) and the FFT it comes with (Signalsmith Linear; see
+# CREDITS.md): only these files use them. They do a lot of number-crunching, so they are optimised
+# even in Debug builds (GCC/Clang; Windows builds are Release anyway), and the libraries'
+# warnings are not Aether's.
 target_include_directories(aether_core SYSTEM PRIVATE
     "${signalsmith_stretch_SOURCE_DIR}/include"
     "${signalsmith_linear_SOURCE_DIR}/include")
-set_source_files_properties(dsp/TimeStretch.cpp PROPERTIES COMPILE_OPTIONS
+set_source_files_properties(dsp/TimeStretch.cpp time/AudioOnsets.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-O2>;$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
 
 # The interface font, Inter (SIL Open Font Licence 1.1; see CREDITS.md), built into the program

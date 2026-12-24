@@ -67,8 +67,8 @@ namespace
         Project project;
         AudioEngine engine;
         juce::String track, clipId;
+        std::vector<std::pair<int, bool>> previews;   // (before the roll, which still writes to it as it closes)
         ui::PianoRoll roll { theme, project, engine };
-        std::vector<std::pair<int, bool>> previews;
     };
 }
 

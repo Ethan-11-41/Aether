@@ -2,6 +2,7 @@
 #include "TempoDetect.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -518,6 +519,130 @@ namespace
 
         return result;
     }
+
+    //==============================================================================
+    // Choosing between tempos.
+
+    /** The beats (in frames) at about one beat length: first how the tempo moves along the way,
+        then the beats following that, then again following the beats of the first pass. */
+    std::vector<int> beatsAt (double typicalFrames, const std::vector<Onset>& onsets, const std::vector<double>& curve,
+                              double origin, int lastOnsetFrame)
+    {
+        const auto local = localTempo (onsets, origin, curve.size(), typicalFrames);
+        auto beats = trackBeats (curve, local, lastOnsetFrame);
+
+        if (beats.size() >= 4)
+            beats = trackBeats (curve, followBeats (beats, local), lastOnsetFrame);
+
+        return beats;
+    }
+
+    /** How convincing a chain of beats is (higher: more). The right beat has strong onsets on it,
+        bars that repeat (the rhythm in one bar is like the next one's), an ordinary tempo, and
+        beats of even length. Listening to all of these is what tells a beat from three quarters
+        of a beat, which every onset of a sixteenth-note pattern would fit just as well. */
+    double judge (const std::vector<int>& frames, const std::vector<Onset>& onsets, double origin, int beatsPerBar)
+    {
+        if (frames.size() < 5)
+            return -1.0e9;
+
+        std::vector<double> beats;
+        for (const auto f : frames)
+            beats.push_back (origin + f / framesPerSecond);
+
+        settleOnOnsets (beats, onsets);
+
+        std::vector<double> lengths, changes;
+        for (size_t k = 0; k + 1 < beats.size(); ++k)
+            lengths.push_back (beats[k + 1] - beats[k]);
+        for (size_t k = 0; k + 1 < lengths.size(); ++k)
+            changes.push_back (std::abs (std::log (lengths[k + 1] / lengths[k])));
+
+        // The rhythm in every beat, in 12 steps (so halves, thirds and quarters fall on steps),
+        // and how strong the onset on the beat itself is.
+        constexpr int steps = 12;
+        const auto count = beats.size();
+        std::vector<std::array<double, steps>> rhythm (count, std::array<double, steps> {});
+        std::vector<double> onBeat (count, 0.0);
+        const auto mean = std::accumulate (onsets.begin(), onsets.end(), 0.0, [] (double s, const Onset& o) { return s + o.weight; })
+                          / (double) onsets.size();
+
+        for (const auto& o : onsets)
+        {
+            const auto position = beatPosition (beats, o.seconds);
+            const auto weight = o.weight / mean;
+            const auto nearest = std::lround (position);
+
+            if (nearest >= 0 && nearest < (long) count && std::abs (position - (double) nearest) <= 0.12)
+                onBeat[(size_t) nearest] = std::max (onBeat[(size_t) nearest], weight);
+
+            const auto centre = position * steps;
+            for (int s = (int) std::floor (centre) - 2; s <= (int) std::ceil (centre) + 2; ++s)
+                if (s >= 0 && s < (int) count * steps)
+                    rhythm[(size_t) (s / steps)][(size_t) (s % steps)] += weight * std::exp (-0.5 * square (((double) s - centre) / 0.9));
+        }
+
+        const auto strength = std::accumulate (onBeat.begin(), onBeat.end(), 0.0) / (double) count;
+
+        // How much each bar is like the next (or half bars, or two bars): 1 is exactly alike.
+        double average = 0.0, repeats = 0.0;
+        for (const auto& beat : rhythm)
+            average += std::accumulate (beat.begin(), beat.end(), 0.0) / (double) (count * steps);
+
+        for (const auto apart : { beatsPerBar, 2 * beatsPerBar, beatsPerBar / 2, 2 })
+        {
+            if (apart < 1 || (size_t) apart + 3 > count)
+                continue;
+
+            double together = 0.0, first = 0.0, second = 0.0;
+            for (size_t k = 0; k + (size_t) apart < count; ++k)
+                for (size_t s = 0; s < (size_t) steps; ++s)
+                {
+                    const auto a = rhythm[k][s] - average, b = rhythm[k + (size_t) apart][s] - average;
+                    together += a * b;
+                    first += a * a;
+                    second += b * b;
+                }
+
+            repeats = std::max (repeats, together / std::sqrt (first * second + 1.0e-12));
+        }
+
+        // (The weights were fitted on 330 made-up performances: MIDI and recordings of many styles
+        // and tempos. The choice hardly changes when they are a third more or less.)
+        return -0.5 * square (std::log2 (60.0 / median (lengths) / usualBpm) / 1.1)
+               + std::log (strength + 0.05)
+               + 3.0 * std::log (0.2 + 0.8 * repeats)
+               - 2.0 * median (changes);
+    }
+
+    /** The beats, at the most convincing of the tempos related to `typicalFrames` (twice or half
+        as fast, or three beats for two or four), which are easily mistaken for each other. */
+    std::vector<int> bestBeats (double typicalFrames, const std::vector<Onset>& onsets, const std::vector<double>& curve,
+                                double origin, int lastOnsetFrame, int beatsPerBar)
+    {
+        std::vector<int> best;
+        double bestScore = 0.0;
+
+        for (const auto ratio : { 1.0, 2.0, 0.5, 4.0 / 3.0, 3.0 / 4.0, 3.0 / 2.0, 2.0 / 3.0 })
+        {
+            const auto length = typicalFrames * ratio;
+            const auto bpm = 60.0 * framesPerSecond / length;
+
+            if (bpm < lowestBpm || bpm > highestBpm)
+                continue;
+
+            auto beats = beatsAt (length, onsets, curve, origin, lastOnsetFrame);
+            const auto score = judge (beats, onsets, origin, beatsPerBar);
+
+            if (best.empty() || score > bestScore)
+            {
+                best = std::move (beats);
+                bestScore = score;
+            }
+        }
+
+        return best;
+    }
 }
 
 //==============================================================================
@@ -547,50 +672,11 @@ Result analyse (const std::vector<PlayedNote>& notes, const Options& options)
     const auto curve = onsetCurve (onsets, origin);
     const auto lastOnsetFrame = (int) std::lround ((onsets.back().seconds - origin) * framesPerSecond);
 
-    // The typical tempo, then how it changes along the way; beats are tracked following that,
-    // then again following the beats of the first pass.
-    auto typical = typicalBeatFrames (onsets, options.hintBpm);
-    auto local = localTempo (onsets, origin, curve.size(), typical);
-    auto beatFrames = trackBeats (curve, local, lastOnsetFrame);
-
-    // Half as fast? If every other beat carries much heavier notes than the beats between (a
-    // chord on every beat and a light melody note between), the real beat is every other one.
-    // "Every": most of the heavier beats must be heavier than most of the lighter ones, so a
-    // chord only at the start of each bar doesn't count.
-    if (options.hintBpm <= 0.0 && beatFrames.size() >= 8 && framesPerSecond * 60.0 / (2.0 * typical) >= lowestBpm)
-    {
-        std::vector<double> weights[2];
-
-        for (size_t k = 0; k < beatFrames.size(); ++k)
-        {
-            const auto t = origin + beatFrames[k] / framesPerSecond;
-            const auto it = std::lower_bound (onsets.begin(), onsets.end(), t - 0.05, [] (const Onset& o, double x) { return o.seconds < x; });
-            double w = 0.0;
-
-            for (auto o = it; o != onsets.end() && o->seconds <= t + 0.05; ++o)
-                w = std::max (w, o->weight);
-
-            weights[k % 2].push_back (w);
-        }
-
-        const auto heavier = median (weights[0]) >= median (weights[1]) ? 0 : 1;
-
-        if (percentile (weights[heavier], 0.25) >= 1.5 * percentile (weights[1 - heavier], 0.75))
-        {
-            typical *= 2.0;
-            for (auto& l : local)
-                l *= 2.0;
-
-            std::vector<int> kept;
-            for (auto k = (size_t) heavier; k < beatFrames.size(); k += 2)
-                kept.push_back (beatFrames[k]);
-
-            beatFrames = std::move (kept);
-        }
-    }
-
-    if (beatFrames.size() >= 4)
-        beatFrames = trackBeats (curve, followBeats (beatFrames, local), lastOnsetFrame);
+    // The typical tempo, then the beats: at the tempo asked for, or at the most convincing of the
+    // tempos that could be meant.
+    const auto typical = typicalBeatFrames (onsets, options.hintBpm);
+    const auto beatFrames = options.hintBpm > 0.0 ? beatsAt (typical, onsets, curve, origin, lastOnsetFrame)
+                                                  : bestBeats (typical, onsets, curve, origin, lastOnsetFrame, result.beatsPerBar);
 
     if (beatFrames.size() < 2)
         return result;

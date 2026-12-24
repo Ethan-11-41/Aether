@@ -225,6 +225,61 @@ TEST_CASE ("The beat of a melody with mixed rhythms is found", "[tempodetect]")
     CHECK (worstMiss (r, meant) < 0.045);
 }
 
+TEST_CASE ("A sixteenth-note rhythm isn't heard at three quarters of its tempo", "[tempodetect]")
+{
+    // Every note sits on a sixteenth, so three sixteenths fit the notes as well as four do. What
+    // tells the beat is that the bass is on it, and that every bar is like the one before.
+    const int riff[] = { 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1 };
+
+    for (const auto bpm : { 70.0, 82.0, 96.0, 112.0 })
+    {
+        std::vector<PlayedNote> notes;
+        std::vector<double> meant;
+        std::mt19937 random (11);
+        std::normal_distribution<double> wobble (0.0, 0.006);
+        const auto at = [bpm] (double beat) { return 1.0 + beat * 60.0 / bpm + 0.05 * std::sin (beat / 9.0); };
+
+        for (int s = 0; s < 12 * 16; ++s)
+        {
+            if (s % 4 == 0)
+                meant.push_back (at (s / 4));
+
+            if (riff[s % 16] == 1)
+                notes.push_back ({ at (s / 4.0) + wobble (random), 0.2 * 60.0 / bpm, s % 4 == 0 ? 43 : 55, s % 4 == 0 ? 96 : 76 });
+        }
+
+        const auto r = analyse (notes);
+        INFO ("at " << bpm << " BPM, found " << r.bpm);
+        REQUIRE (r.found);
+        CHECK (r.bpm == Catch::Approx (bpm).epsilon (0.03));
+        CHECK (worstMiss (r, meant) < 0.03);
+        CHECK (std::abs (r.beats[(size_t) r.downbeat] - 1.0) < 0.03);
+    }
+}
+
+TEST_CASE ("Even eighth notes are heard at an ordinary tempo, not twice as fast", "[tempodetect]")
+{
+    // An arpeggio: every note as loud as the next, only a little weight at the start of each bar.
+    const int shape[] = { 0, 7, 12, 16, 19, 16, 12, 7 };
+    std::vector<PlayedNote> notes;
+    std::vector<double> meant;
+    std::mt19937 random (12);
+    std::normal_distribution<double> wobble (0.0, 0.008);
+    const auto at = [] (double beat) { return 1.0 + beat * 60.0 / 80.0 + 0.08 * std::sin (beat / 7.0); };
+
+    for (int e = 0; e < 12 * 8; ++e)
+    {
+        if (e % 2 == 0)
+            meant.push_back (at (e / 2));
+        notes.push_back ({ at (e / 2.0) + wobble (random), 0.45, 48 + shape[e % 8], e % 8 == 0 ? 88 : 70 });
+    }
+
+    const auto r = analyse (notes);
+    REQUIRE (r.found);
+    CHECK (r.bpm == Catch::Approx (80.0).epsilon (0.03));
+    CHECK (worstMiss (r, meant) < 0.035);
+}
+
 TEST_CASE ("A tempo hint finds the beat at that speed", "[tempodetect]")
 {
     const auto p = play (12, steady (100.0), 0.01);

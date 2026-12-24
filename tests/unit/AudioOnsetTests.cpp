@@ -161,3 +161,116 @@ TEST_CASE ("Plucked notes are found, also when they ring on into each other", "[
     CHECK (audioonsets::detect (silence, rate).empty());
     CHECK (audioonsets::detect (juce::AudioBuffer<float> (2, 100), rate).empty());
 }
+
+namespace
+{
+    /** Microphone noise: hiss, a rumble that comes and goes, and mains hum. */
+    void addRoomNoise (juce::AudioBuffer<float>& b, float level, juce::Random& random)
+    {
+        auto rumble = 0.0f;
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            rumble = 0.998f * rumble + 0.06f * (random.nextFloat() * 2.0f - 1.0f);
+            const auto hum = 0.8f * (float) std::sin (juce::MathConstants<double>::twoPi * 50.0 * i / rate);
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                b.addSample (c, i, level * (1.5f * (random.nextFloat() * 2.0f - 1.0f) + 1.5f * rumble + hum));
+        }
+    }
+}
+
+TEST_CASE ("A loop's first hit is found, though it starts on the very first sample", "[onsets]")
+{
+    // Cut exactly on the beat, as loops are: a kick on sample 0.
+    juce::AudioBuffer<float> loop (1, (int) (4.0 * rate));
+    loop.clear();
+    juce::Random random (3);
+    for (int b = 0; b < 8; ++b)
+    {
+        if (b % 2 == 0)
+            addKick (loop, b * 0.5);
+        else
+            addSnare (loop, b * 0.5, random);
+    }
+
+    const auto hits = audioonsets::detect (loop, rate);
+    REQUIRE (hits.size() == 8);
+    CHECK (hits.front().sample < (juce::int64) (0.002 * rate));
+    CHECK (hits.front().low > 0.45f);
+}
+
+TEST_CASE ("Noise from the room and the microphone isn't mistaken for hits", "[onsets]")
+{
+    // Claps with silence between them, in rooms from quiet to noisy: the noise in the gaps
+    // flickers up and down all the time, and none of that is a hit.
+    for (const auto level : { 0.0003f, 0.002f, 0.006f })
+    {
+        juce::AudioBuffer<float> claps (1, (int) (12.0 * rate));
+        claps.clear();
+        juce::Random random (5);
+        std::vector<double> times;
+
+        for (int b = 0; b < 16; ++b)
+        {
+            const auto t = 0.5 + b * 0.7 + 0.01 * (random.nextFloat() - 0.5f);
+            addSnare (claps, t, random);
+            times.push_back (t);
+        }
+
+        addRoomNoise (claps, level, random);
+        const auto hits = audioonsets::detect (claps, rate);
+        INFO ("noise " << level);
+        CHECK (hits.size() == times.size());
+        for (const auto t : times)
+            CHECK (near (hits, t, 0.003) != nullptr);
+    }
+}
+
+TEST_CASE ("A quiet hi-hat over a ringing bass is found where the hi-hat starts", "[onsets]")
+{
+    // A long bass note on every beat, and a soft hi-hat halfway, while the bass still rings.
+    juce::AudioBuffer<float> b (1, (int) (6.5 * rate));
+    b.clear();
+    juce::Random random (4);
+
+    for (int beat = 0; beat < 8; ++beat)
+    {
+        const auto start = (int) std::lround ((0.3 + beat * 0.75) * rate);
+        for (int i = 0; i < 34000 && start + i < b.getNumSamples(); ++i)
+        {
+            const auto t = i / rate;
+            const auto env = std::min (1.0, t / 0.004) * std::exp (-t * 1.5) * std::min (1.0, (34000 - i) / 3000.0);
+            b.addSample (0, start + i, (float) (0.7 * env * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t)));
+        }
+        addHat (b, 0.3 + beat * 0.75 + 0.375, random, 0.08f);
+    }
+
+    const auto hits = audioonsets::detect (b, rate);
+    CHECK (hits.size() == 16);
+
+    for (int beat = 0; beat < 8; ++beat)
+    {
+        INFO ("beat " << beat);
+        const auto* bass = near (hits, 0.3 + beat * 0.75, 0.005);
+        const auto* hat = near (hits, 0.3 + beat * 0.75 + 0.375, 0.002);
+        REQUIRE (bass != nullptr);
+        REQUIRE (hat != nullptr);
+        CHECK (bass->low > 0.45f);
+        CHECK (hat->low < 0.45f);
+    }
+}
+
+TEST_CASE ("A clap made of several quick bursts is one hit, where the first burst is", "[onsets]")
+{
+    juce::AudioBuffer<float> b (1, (int) (5.0 * rate));
+    b.clear();
+    juce::Random random (6);
+
+    for (int k = 0; k < 6; ++k)
+        for (const auto burst : { 0.0, 0.011, 0.022, 0.034 })
+            addHat (b, 0.4 + k * 0.7 + burst, random, burst > 0.03 ? 0.6f : 0.4f);
+
+    const auto hits = audioonsets::detect (b, rate);
+    CHECK (hits.size() == 6);
+    for (int k = 0; k < 6; ++k)
+        CHECK (near (hits, 0.4 + k * 0.7, 0.003) != nullptr);
+}

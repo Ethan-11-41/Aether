@@ -21,14 +21,17 @@
          drifts from 75 to 105 BPM is followed.
       3. Beats: dynamic programming (as in D. Ellis, "Beat tracking by dynamic programming",
          2007) picks the chain of beats that lands on the strongest onsets while keeping each
-         beat close to the tempo at that moment. If every other beat carries much heavier notes
-         (a chord on each beat, a light note between), the real beat is taken to be half as fast.
-         The beats are tracked again following the first chain, then moved exactly onto the
-         onsets they sit on; beats where nothing was played (rests, held chords) are spread
-         evenly in between.
+         beat close to the tempo at that moment. The beats are tracked again following the first
+         chain, then moved exactly onto the onsets they sit on; beats where nothing was played
+         (rests, held chords) are spread evenly in between.
 
-    Some music has two good answers: a slow ballad with fast arpeggios can be found at twice its
-    tempo, and music in 6/8 often at the speed of two eighth notes. The window that uses this
+    Steps 2 and 3 are done for several related tempos (twice and half as fast, and three beats for
+    two or four), as those are easily mistaken for each other. The most convincing one is taken:
+    strong onsets on the beats, a rhythm that repeats from bar to bar, beats of even length and an
+    ordinary tempo.
+
+    Some music still has two good answers: a slow ballad with fast arpeggios can be found at twice
+    its tempo, and music in 6/8 often at the speed of two eighth notes. The window that uses this
     offers "half as fast", "twice as fast" and typing the tempo meant (`Options::hintBpm`).
 
     It also guesses which beat is the first beat of a bar (bass notes and long chords tend to
