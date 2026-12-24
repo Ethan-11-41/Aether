@@ -8,6 +8,19 @@
 namespace aether
 {
 
+juce::String KeySearch::Result::describe() const
+{
+    if (! found)
+        return stillLoading ? "The recordings are still loading. Try again in a moment."
+                            : "There's nothing to go by yet: no notes, and no recordings of a voice or instrument.";
+
+    if (! found->sure)
+        return "Probably " + found->key.getName() + ", but " + found->next.getName() + " fits nearly as well.";
+
+    return "The song is in " + found->key.getName() + ": " + juce::String (juce::roundToInt (found->fit * 100.0)) + "% of what's "
+         + (heardRecordings ? "heard" : "played") + " is in that key.";
+}
+
 KeySearch::KeySearch (AudioFileCache& cache)
     : audioFiles (cache),
       worker (juce::ThreadPoolOptions{}.withThreadName ("Aether key search")

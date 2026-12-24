@@ -8,7 +8,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "Theme.h"
-#include "dsp/EffectTypes.h"
+#include "dsp/Effect.h"
+#include "engine/KeySearch.h"
 #include "model/Project.h"
 
 namespace aether::ui
@@ -27,6 +28,12 @@ public:
 
     /** What the effect is doing now, from the engine (see dsp::Effect::getMeter). */
     std::function<float()> meter;
+
+    /** What a pitch correction did since a moment, from the engine (see dsp::Effect::getPitchMoments). */
+    std::function<std::int64_t (std::int64_t position, std::vector<dsp::PitchMoment>& moments)> pitchMoments;
+
+    /** Finds the song's key (see KeySearch), and calls the function it's given with the result. */
+    std::function<void (std::function<void (const KeySearch::Result&)>)> findKey;
 
     /** Called about 30 times a second while the window is open: live pictures move. */
     virtual void tick();

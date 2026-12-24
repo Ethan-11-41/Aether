@@ -92,6 +92,12 @@ public:
     /** What an effect is doing right now, for its window (see dsp::Effect::getMeter). */
     float effectMeter (const juce::String& insertId) const   { return mixerResources.effectMeter (insertId); }
 
+    /** What a pitch correction did lately, for its window (see dsp::Effect::getPitchMoments). */
+    std::int64_t pitchMoments (const juce::String& insertId, std::int64_t position, std::vector<dsp::PitchMoment>& moments) const
+    {
+        return mixerResources.pitchMoments (insertId, position, moments);
+    }
+
     /** The selected track: if it's a MIDI track, what's played on a MIDI keyboard plays through it. */
     void setFocusedTrack (const juce::String& trackId)   { if (focusedTrack != trackId) { focusedTrack = trackId; update(); } }
 

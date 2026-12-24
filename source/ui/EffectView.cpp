@@ -8,6 +8,7 @@
 #include "dsp/ColourEffects.h"
 #include "dsp/Dynamics.h"
 #include "dsp/Eq.h"
+#include "dsp/PitchCorrection.h"
 #include "dsp/SpaceEffects.h"
 #include "model/Mixer.h"
 
@@ -19,7 +20,7 @@ namespace
     constexpr int margin = 14, headerHeight = 58, presetRowHeight = 36, groupTitleHeight = 20,
                   controlHeight = 88, groupPadding = 8, groupGap = 8, minimumPictureHeight = 190,
                   idealPictureHeight = 250;
-    constexpr int knobWidth = 70, boxWidth = 128, toggleWidth = 58;
+    constexpr int knobWidth = 70, boxWidth = 128, wideBoxWidth = 146, toggleWidth = 58;
 
     struct GroupSpec
     {
@@ -28,9 +29,16 @@ namespace
     };
 
     /** How each effect's settings are grouped in its window. Settings not listed here go in a
-        last group, so every setting always has a control. */
+        last group, so every setting always has a control (except hidden ones: the picture sets
+        those). */
     std::vector<GroupSpec> groupsFor (const juce::String& typeId)
     {
+        if (typeId == dsp::pitchcorrection::typeId)
+            return { { "Which notes",       { { "key", {} }, { "scale", {} }, { "tuning", {} } } },
+                     { "How it moves them", { { "speed", {} }, { "humanize", {} }, { "amount", {} } } },
+                     { "The voice",         { { "transpose", {} }, { "character", {} } } },
+                     { "Output",            { { "mix", {} } } } };
+
         if (typeId == dsp::eq::typeId)
             return { { "Low cut",   { { "lowCutOn", "On" }, { "lowCut", "Frequency" } } },
                      { "Bass",      { { "lowShelfFreq", "Frequency" }, { "lowShelfGain", "Gain" } } },
@@ -135,6 +143,15 @@ EffectView::EffectView (const Theme& t, Project& p, juce::String id)
 
     picture = createEffectPicture (theme, project, insertId);
     picture->meter = [this] { return meter != nullptr ? meter() : 0.0f; };
+    picture->pitchMoments = [this] (std::int64_t position, std::vector<dsp::PitchMoment>& moments)
+    {
+        return pitchMoments != nullptr ? pitchMoments (position, moments) : position;
+    };
+    picture->findKey = [this] (std::function<void (const KeySearch::Result&)> done)
+    {
+        if (findKey != nullptr)
+            findKey (std::move (done));
+    };
     addAndMakeVisible (*picture);
 
     buildControls();
@@ -225,7 +242,7 @@ void EffectView::buildControls()
             return std::any_of (spec.controls.begin(), spec.controls.end(), [&] (const auto& c) { return c.first == parameter.id.toString(); });
         });
 
-        if (! listed)
+        if (! listed && ! parameter.hidden)
             rest.controls.push_back ({ parameter.id.toString(), {} });
     }
 
@@ -277,7 +294,12 @@ void EffectView::buildControls()
                     edit::setInsertParameter (project, insertId, parameter->id, (float) (raw->getSelectedId() - 1));
                 };
                 control.box->setTooltip (parameter->name);
-                control.width = boxWidth;
+
+                // A little wider for long names ("The song's scale").
+                auto longest = 0;
+                for (const auto& choice : parameter->choices)
+                    longest = std::max (longest, choice.length());
+                control.width = longest > 12 ? wideBoxWidth : boxWidth;
             }
             else
             {

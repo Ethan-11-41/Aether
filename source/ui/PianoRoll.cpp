@@ -1036,8 +1036,21 @@ PianoRoll::PianoRoll (const Theme& themeToUse, Project& projectToEdit, AudioEngi
     lengthBox.setTooltip ("How long new notes are. \"Last used\": as long as the last note you drew, resized or clicked.");
     addAndMakeVisible (lengthBox);
 
-    keyBox.onChange = [this] { edit::setScale (project, keyBox.getSelectedId() - 1, project.getState()[ids::scale].toString()); };
-    keyBox.setTooltip ("The song's key: its note is tinted, and with a scale chosen, notes outside it are shaded.");
+    keyBox.onChange = [this]
+    {
+        if (keyBox.getSelectedId() == findKeyId)
+        {
+            updateToolbar();     // the menu goes on showing the key until there's an answer
+            if (onFindKey != nullptr)
+                onFindKey();
+        }
+        else
+        {
+            edit::setScale (project, keyBox.getSelectedId() - 1, project.getState()[ids::scale].toString());
+        }
+    };
+    keyBox.setTooltip ("The song's key: its note is tinted, and with a scale chosen, notes outside it are shaded. "
+                       "\"Find the key\" works it out from the song's notes and recordings.");
     addAndMakeVisible (keyBox);
 
     for (int i = 0; i < (int) scales::allScales.size(); ++i)
@@ -1507,6 +1520,8 @@ void PianoRoll::updateToolbar()
     keyBox.clear (juce::dontSendNotification);
     for (int k = 0; k < 12; ++k)
         keyBox.addItem (juce::String ("Key: ") + scales::keyName (k, minor), k + 1);
+    keyBox.addSeparator();
+    keyBox.addItem ("Find the key", findKeyId);
 
     keyBox.setSelectedId (songKey() + 1, juce::dontSendNotification);
 

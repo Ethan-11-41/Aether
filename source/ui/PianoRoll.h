@@ -45,6 +45,9 @@ public:
     /** Called when the clip shown changes, is renamed or disappears (e.g. to update the title). */
     std::function<void()> onClipChanged;
 
+    /** "Find the key" in the key menu: works out the song's key from its notes and recordings. */
+    std::function<void()> onFindKey;
+
     // Settings ----------------------------------------------------------------------------------
     void setGrid (GridSize size);
     GridSize getGrid() const noexcept                 { return grid; }
@@ -168,6 +171,7 @@ private:
 
     juce::Label titleLabel;
     juce::ComboBox gridBox, lengthBox, keyBox, scaleBox;
+    static constexpr int findKeyId = 100;     // in keyBox, after the keys (1 to 12)
     juce::TextButton quantizeButton { "Quantize" }, humanizeButton { "Humanize" }, previewButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRoll)

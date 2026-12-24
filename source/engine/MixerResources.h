@@ -55,6 +55,9 @@ public:
     /** What an insert's effect is doing now (dsp::Effect::getMeter), or 0 if it isn't running. */
     float effectMeter (const juce::String& insertId) const;
 
+    /** What a pitch correction did since moment number `position` (dsp::Effect::getPitchMoments). */
+    std::int64_t pitchMoments (const juce::String& insertId, std::int64_t position, std::vector<dsp::PitchMoment>& moments) const;
+
 private:
     template <typename T>
     struct Entry

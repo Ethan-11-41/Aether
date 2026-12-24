@@ -216,6 +216,8 @@ add_library(aether_ui STATIC
     ui/EffectEditor.h
     ui/EffectPictures.cpp
     ui/EffectPictures.h
+    ui/PitchPicture.cpp
+    ui/PitchPicture.h
     ui/EffectView.cpp
     ui/EffectView.h
     ui/IconButton.cpp

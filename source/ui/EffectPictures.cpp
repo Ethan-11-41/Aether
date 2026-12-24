@@ -1,11 +1,14 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "EffectPictures.h"
 
+#include "PitchPicture.h"
+
 #include <cmath>
 
 #include "dsp/ColourEffects.h"
 #include "dsp/Dynamics.h"
 #include "dsp/Eq.h"
+#include "dsp/PitchCorrection.h"
 #include "dsp/SpaceEffects.h"
 #include "model/Mixer.h"
 #include "model/TimelineEdits.h"
@@ -969,6 +972,9 @@ public:
 std::unique_ptr<EffectPicture> createEffectPicture (const Theme& theme, Project& project, const juce::String& insertId)
 {
     const auto typeId = mixer::findInsert (project, insertId)[ids::type].toString();
+
+    if (typeId == dsp::pitchcorrection::typeId)
+        return std::make_unique<PitchPicture> (theme, project, insertId);
 
     if (typeId == dsp::eq::typeId)          return std::make_unique<EqPicture> (theme, project, insertId);
     if (typeId == dsp::compressor::typeId)  return std::make_unique<CompressorPicture> (theme, project, insertId);

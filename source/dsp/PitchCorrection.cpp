@@ -58,6 +58,11 @@ namespace
     float wetGainForMix (float mix) noexcept   { return std::min (1.0f, 2.0f * mix); }
 }
 
+const char* scaleIdOf (int choice) noexcept
+{
+    return choice > 0 && choice < ownNotesChoice ? scaleIds[(size_t) (choice - 1)] : nullptr;
+}
+
 std::vector<EffectParameter> parameters()
 {
     juce::StringArray keys { "The song's key" }, scaleNames { "The song's scale" };

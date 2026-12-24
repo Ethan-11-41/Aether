@@ -107,6 +107,9 @@ EffectEditor::EffectEditor (const Theme& t, Project& projectToEdit, juce::String
     {
         for (const auto& parameter : type->parameters)
         {
+            if (parameter.hidden)
+                continue;
+
             if (parameter.isChoice())
             {
                 auto box = std::make_unique<juce::ComboBox>();

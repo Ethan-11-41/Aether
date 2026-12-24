@@ -6,6 +6,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "AppContext.h"
+#include "engine/KeySearch.h"
 #include "engine/Recorder.h"
 #include "engine/AutomationRecorder.h"
 #include "engine/TimelineSync.h"
@@ -205,8 +206,11 @@ private:
     {
         std::unique_ptr<juce::DocumentWindow> window;
         ui::EffectView* view = nullptr;
+        std::unique_ptr<KeySearch> keySearch;                // the pitch correction's "Find the key"
     };
     std::vector<EffectWindow> effectWindows;                 // effects' windows (close with the project)
+    KeySearch keySearch { ctx.audioFiles };                  // the piano roll's "Find the key"
+    void findSongKey();
     void closeEffectWindow (const juce::String& insertId);
     void followAutomation();
     std::unique_ptr<juce::DocumentWindow> timingWindow;      // "Fix timing" (closes with the project)

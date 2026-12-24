@@ -18,6 +18,10 @@ enum Parameter : int { key, scale, notes, speed, humanize, amount, transpose, ch
 /** The Scale setting's last choice: the notes set by hand (in the Notes setting). */
 inline constexpr int ownNotesChoice = 10;
 
+/** The scale (its id in model/Scales.h) the Scale setting chooses, or null for the song's scale
+    and for notes set by hand. */
+const char* scaleIdOf (int choice) noexcept;
+
 std::vector<EffectParameter> parameters();
 std::vector<EffectPreset> presets();
 std::unique_ptr<Effect> create();

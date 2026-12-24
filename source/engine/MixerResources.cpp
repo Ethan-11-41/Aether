@@ -154,4 +154,10 @@ float MixerResources::effectMeter (const juce::String& insertId) const
     return it != effects.end() && it->second.object != nullptr ? it->second.object->getMeter() : 0.0f;
 }
 
+std::int64_t MixerResources::pitchMoments (const juce::String& insertId, std::int64_t position, std::vector<dsp::PitchMoment>& moments) const
+{
+    const auto it = effects.find (insertId);
+    return it != effects.end() && it->second.object != nullptr ? it->second.object->getPitchMoments (position, moments) : position;
+}
+
 } // namespace aether

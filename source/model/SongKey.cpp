@@ -274,16 +274,49 @@ Evidence evidenceOf (const dsp::notesheard::Heard& heard)
     return { heard.getAmounts(), heard.soundSeconds * (heard.isOneVoice() ? 1.0 : 2.0), false };
 }
 
+namespace
+{
+    dsp::EffectParameterValues settingsOf (const juce::ValueTree& pitchCorrection)
+    {
+        const auto* type = dsp::findEffectType (dsp::pitchcorrection::typeId);
+        dsp::EffectParameterValues values {};
+
+        for (size_t i = 0; type != nullptr && i < type->parameters.size(); ++i)
+            values[i] = mixer::getInsertParameter (pitchCorrection, type->parameters[i].id);
+
+        return values;
+    }
+}
+
+Key keyOf (const Project& project)
+{
+    return { juce::jlimit (0, 11, (int) project.getState()[ids::songKey]),
+             scales::find (project.getState()[ids::scale].toString()).id };
+}
+
+std::optional<Key> keyOf (const Project& project, const juce::ValueTree& pitchCorrection)
+{
+    const auto settings = settingsOf (pitchCorrection);
+    const auto ownKey = juce::roundToInt (settings[dsp::pitchcorrection::key]),
+               ownScale = juce::roundToInt (settings[dsp::pitchcorrection::scale]);
+
+    if (ownScale == dsp::pitchcorrection::ownNotesChoice)
+        return std::nullopt;
+
+    auto key = keyOf (project);
+
+    if (ownKey > 0)
+        key.note = ownKey - 1;
+    if (const auto* id = dsp::pitchcorrection::scaleIdOf (ownScale))
+        key.scale = id;
+
+    return key;
+}
+
 std::uint16_t notesOf (const Project& project, const juce::ValueTree& pitchCorrection)
 {
-    const auto* type = dsp::findEffectType (dsp::pitchcorrection::typeId);
-    dsp::EffectParameterValues values {};
-
-    for (size_t i = 0; type != nullptr && i < type->parameters.size(); ++i)
-        values[i] = mixer::getInsertParameter (pitchCorrection, type->parameters[i].id);
-
-    return dsp::pitchcorrection::allowedNotes (values, (int) project.getState()[ids::songKey],
-                                               scales::find (project.getState()[ids::scale].toString()).notes);
+    const auto song = keyOf (project);
+    return dsp::pitchcorrection::allowedNotes (settingsOf (pitchCorrection), song.note, scales::find (song.scale).notes);
 }
 
 } // namespace songkey

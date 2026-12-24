@@ -341,6 +341,25 @@ void ProjectView::showProblem (const juce::String& title, const juce::String& me
                                                      nullptr);
 }
 
+void ProjectView::findSongKey()
+{
+    keySearch.start (project, ctx.session.getLocation(), [this] (const KeySearch::Result& result)
+    {
+        if (! result.found)
+        {
+            showProblem ("No key found", result.describe());
+            return;
+        }
+
+        edit::setSongKey (project, result.found->key);
+
+        if (! result.found->sure)
+            showProblem ("Not quite sure", result.describe() + "\n\nIt's set to " + result.found->key.getName()
+                                               + " now. If notes that sound right are shaded in the piano roll, choose "
+                                               + result.found->next.getName() + " instead.");
+    });
+}
+
 void ProjectView::setMixerVisible (bool shouldBeVisible)
 {
     mixerVisible = shouldBeVisible;
@@ -720,6 +739,11 @@ void ProjectView::showPianoRoll (const juce::String& clipId)
             const auto clip = clips::findClip (safeThis->project, safeThis->pianoRoll->getClipId());
             safeThis->pianoRollWindow->setName (clip.isValid() ? "Piano roll - " + clip.getName() : juce::String ("Piano roll"));
         };
+        pianoRoll->onFindKey = [safeThis]
+        {
+            if (safeThis != nullptr)
+                safeThis->findSongKey();
+        };
 
         window->setUsingNativeTitleBar (true);
         window->setResizable (true, false);
@@ -961,6 +985,25 @@ void ProjectView::showEffect (const juce::String& insertId)
     auto view = std::make_unique<ui::EffectView> (ctx.theme, project, insertId);
     auto* raw = view.get();
     raw->meter = [safeThis, insertId] { return safeThis != nullptr ? safeThis->timelineSync.effectMeter (insertId) : 0.0f; };
+    raw->pitchMoments = [safeThis, insertId] (std::int64_t position, std::vector<dsp::PitchMoment>& moments)
+    {
+        return safeThis != nullptr ? safeThis->timelineSync.pitchMoments (insertId, position, moments) : position;
+    };
+    raw->findKey = [safeThis, insertId] (std::function<void (const KeySearch::Result&)> done)
+    {
+        if (safeThis == nullptr)
+            return;
+
+        // Each window looks for itself, so one never takes the answer from another.
+        for (auto& w : safeThis->effectWindows)
+            if (w.view != nullptr && w.view->getInsertId() == insertId)
+            {
+                if (w.keySearch == nullptr)
+                    w.keySearch = std::make_unique<KeySearch> (safeThis->ctx.audioFiles);
+
+                w.keySearch->start (safeThis->project, safeThis->ctx.session.getLocation(), std::move (done));
+            }
+    };
     raw->onTitleChanged = [safeThis, insertId]
     {
         if (safeThis != nullptr)
@@ -990,7 +1033,7 @@ void ProjectView::showEffect (const juce::String& insertId)
     window->setTopLeftPosition (window->getPosition().translated (offset, offset));
     window->setVisible (true);
     window->toFront (true);
-    effectWindows.push_back ({ std::move (window), raw });
+    effectWindows.push_back ({ std::move (window), raw, nullptr });
 }
 
 ui::EffectView* ProjectView::findEffectView (const juce::String& insertId) const

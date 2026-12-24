@@ -6,11 +6,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "TestVoice.h"
 #include "dsp/Eq.h"
+#include "dsp/PitchCorrection.h"
 #include "engine/MixerResources.h"
 #include "model/EditCommands.h"
 #include "model/Mixer.h"
+#include "model/NoteEdits.h"
+#include "model/Recording.h"
+#include "model/SongKey.h"
 #include "ui/EffectView.h"
+#include "ui/PitchPicture.h"
 
 using namespace aether;
 using Catch::Matchers::WithinAbs;
@@ -71,7 +77,8 @@ TEST_CASE ("Every effect's window has a control for every setting, and draws wit
         REQUIRE (insert.isNotEmpty());
 
         ui::EffectView view (f.theme, f.project, insert);
-        CHECK (view.getNumControls() == (int) type.parameters.size());
+        CHECK (view.getNumControls() == (int) std::count_if (type.parameters.begin(), type.parameters.end(),
+                                                             [] (const auto& p) { return ! p.hidden; }));
         CHECK (view.getNumGroups() >= 1);
         CHECK (view.getTitle() == type.name + " - Master");
         CHECK (view.getHeight() == view.getIdealHeight());
@@ -236,4 +243,262 @@ TEST_CASE ("The engine tells an effect's window what the effect is doing", "[eng
     }
 
     CHECK (resources.effectMeter ("insert-1") > 3.0f);
+}
+
+namespace
+{
+    /** A pitch correction's window on the Vocals track, with a voice that sings what it's told. */
+    struct PitchWindow : Fixture
+    {
+        PitchWindow()
+            : insert (edit::addInsert (project, track, "pitch")),
+              view (theme, project, insert),
+              picture (dynamic_cast<ui::PitchPicture&> (view.getPicture()))
+        {
+            view.pitchMoments = [this] (std::int64_t position, std::vector<dsp::PitchMoment>& list)
+            {
+                for (; position < (std::int64_t) sung.size(); ++position)
+                    list.push_back (sung[(size_t) position]);
+                return position;
+            };
+        }
+
+        /** Sings (0: silence) for a while, with the window following. */
+        void sing (float note, float corrected, double seconds)
+        {
+            for (int i = 0; i < (int) std::lround (seconds * 100.0); ++i)
+            {
+                sung.push_back ({ note, corrected });
+                if (i % 3 == 0)
+                    picture.tick();
+            }
+            picture.tick();
+        }
+
+        void click (int note)
+        {
+            const auto p = picture.getHandlePosition (note);
+            picture.mouseMove (event (picture, p, p));
+            picture.mouseDown (event (picture, p, p));
+        }
+
+        std::uint16_t notes() const   { return songkey::notesOf (project, mixer::findInsert (project, insert)); }
+
+        void draw()
+        {
+            juce::Image image (juce::Image::ARGB, view.getWidth(), view.getHeight(), true);
+            juce::Graphics g (image);
+            view.paintEntireComponent (g, false);
+        }
+
+        juce::String insert;
+        ui::EffectView view;
+        ui::PitchPicture& picture;
+        std::vector<dsp::PitchMoment> sung;
+    };
+}
+
+TEST_CASE ("Clicking the pitch correction's keys chooses the notes it moves to", "[ui][effects][pitch]")
+{
+    PitchWindow w;
+    CHECK (w.view.getTitle() == "Pitch correction - Vocals");
+    CHECK (w.picture.getNumHandles() == 12);
+    CHECK (w.picture.getKeyText() == "Every note");
+    CHECK (w.picture.getHint().contains ("no key yet"));
+
+    edit::setScale (w.project, 10, "major");
+    CHECK (w.picture.getKeyText() == "Bb major");
+    CHECK (w.picture.getHint().startsWith ("Click a key"));
+    CHECK (w.notes() == songkey::Key { 10, "major" }.getNotes());
+
+    // Its own key and scale.
+    edit::setInsertParameter (w.project, w.insert, "key", 4.0f);
+    CHECK (w.picture.getKeyText() == "Eb major");
+    edit::setInsertParameter (w.project, w.insert, "scale", 9.0f);
+    CHECK (w.picture.getKeyText() == "D#/Eb blues");
+    edit::setInsertParameter (w.project, w.insert, "key", 0.0f);
+    edit::setInsertParameter (w.project, w.insert, "scale", 0.0f);
+
+    // Every key can be clicked, black ones too; each click is one undo step.
+    for (int note = 0; note < 12; ++note)
+    {
+        INFO ("note " << note);
+        const auto before = w.notes();
+        w.click (note);
+        CHECK (w.notes() == (before ^ (1 << note)));
+        CHECK (w.picture.getKeyText() == "My own notes");
+        w.project.getUndoManager().undo();
+        CHECK (w.notes() == before);
+        CHECK (w.picture.getKeyText() == "Bb major");
+    }
+
+    // Elsewhere, nothing happens; the last note stays, and it says why.
+    const auto before = w.notes();
+    w.picture.mouseDown (Fixture::event (w.picture, { 600.0f, 60.0f }, { 600.0f, 60.0f }));
+    CHECK (w.notes() == before);
+
+    for (int note = 0; note < 12; ++note)
+        if (note != 5 && ((w.notes() >> note) & 1) != 0)
+            w.click (note);
+    CHECK (w.notes() == (1 << 5));
+    w.click (5);
+    CHECK (w.notes() == (1 << 5));
+    CHECK (w.picture.getHint().contains ("has to stay"));
+    w.click (7);
+    CHECK_FALSE (w.picture.getHint().contains ("has to stay"));
+
+    // Sung into live, it says why you hear yourself late.
+    edit::setMonitoring (w.project, { w.track }, true);
+    CHECK (w.picture.getHint().contains ("18 ms late"));
+    edit::setInsertBypassed (w.project, w.insert, true);
+    CHECK_FALSE (w.picture.getHint().contains ("late"));
+    w.draw();
+}
+
+TEST_CASE ("The pitch correction's window draws what's sung, and stands still in silence", "[ui][effects][pitch]")
+{
+    PitchWindow w;
+    w.draw();
+    w.sing (0.0f, 0.0f, 1.0);
+    CHECK (w.picture.getNumMomentsShown() == 0);     // nobody has sung yet
+    CHECK (w.picture.getSungText().isEmpty());
+
+    w.sing (68.7f, 69.0f, 0.5);
+    CHECK (w.picture.getNumMomentsShown() == 50);
+    CHECK (w.picture.getSungText() == "A4, 30 cents flat");
+    w.sing (71.02f, 71.0f, 0.5);
+    CHECK (w.picture.getSungText() == "B4, in tune");
+    edit::setScale (w.project, 3, "major");
+    w.sing (70.25f, 70.0f, 0.5);
+    CHECK (w.picture.getSungText() == "Bb4, 25 cents sharp");
+    w.draw();
+
+    // After stopping, what was sung stays to be looked at.
+    w.sing (0.0f, 0.0f, 10.0);
+    const auto shown = w.picture.getNumMomentsShown();
+    CHECK (shown < 350);
+    CHECK (w.picture.getSungText().isEmpty());
+    w.sing (0.0f, 0.0f, 10.0);
+    CHECK (w.picture.getNumMomentsShown() == shown);
+
+    // Singing on, it moves again, up to the last six seconds.
+    w.sing (45.0f, 45.0f, 8.0);
+    CHECK (w.picture.getNumMomentsShown() == 600);
+    CHECK (w.picture.getSungText() == "A2, in tune");
+    w.draw();
+
+    // A speck (the last trace of a note) isn't singing.
+    w.sing (0.0f, 0.0f, 0.2);
+    w.sing (90.0f, 90.0f, 0.03);
+    CHECK (w.picture.getSungText().isEmpty());
+    w.draw();
+}
+
+TEST_CASE ("The pitch correction's window finds the song's key", "[ui][effects][pitch][key]")
+{
+    PitchWindow w;
+    std::function<void (const KeySearch::Result&)> answer;
+    w.view.findKey = [&] (std::function<void (const KeySearch::Result&)> done) { answer = std::move (done); };
+    auto& find = w.picture.getFindButton();
+    auto& other = w.picture.getOtherKeyButton();
+    CHECK_FALSE (other.isVisible());
+
+    // It listens; meanwhile it can't be asked again.
+    edit::setInsertParameter (w.project, w.insert, "key", 5.0f);
+    find.onClick();
+    REQUIRE (answer != nullptr);
+    CHECK_FALSE (find.isEnabled());
+    CHECK (find.getButtonText() == "Listening...");
+    w.picture.tick();
+
+    // Sure: the song gets that key, and the effect follows the song.
+    KeySearch::Result result;
+    result.found = songkey::Found { { 9, "minor" }, true, { 4, "minor" }, 0.972 };
+    answer (result);
+    CHECK (find.isEnabled());
+    CHECK (find.getButtonText() == "Find the key");
+    CHECK (w.picture.getKeyText() == "A minor");
+    CHECK (w.project.getState()[ids::scale].toString() == "minor");
+    CHECK (w.setting (w.insert, "key") == 0.0f);
+    CHECK (w.picture.getHint() == "The song is in A minor: 97% of what's played is in that key.");
+    CHECK_FALSE (other.isVisible());
+    w.picture.tick();
+    CHECK (w.picture.getHint().contains ("97%"));
+
+    // Not sure: the other key is a click away, and back.
+    find.onClick();
+    result.found->sure = false;
+    answer (result);
+    CHECK (w.picture.getHint().startsWith ("Probably A minor, but E minor fits nearly as well."));
+    REQUIRE (other.isVisible());
+    CHECK (other.getButtonText() == "Use E minor");
+    other.onClick();
+    CHECK (w.picture.getKeyText() == "E minor");
+    CHECK (other.getButtonText() == "Use A minor");
+    other.onClick();
+    CHECK (w.picture.getKeyText() == "A minor");
+    w.picture.tick();
+    CHECK (other.isVisible());
+    w.draw();
+
+    // Changing the notes by hand (or undoing) ends that.
+    edit::setScale (w.project, 0, "major");
+    CHECK (w.picture.getKeyText() == "C major");
+    w.click (1);
+    w.picture.tick();
+    CHECK_FALSE (other.isVisible());
+    CHECK (w.picture.getHint().startsWith ("Click a key"));
+
+    // Nothing to go by.
+    find.onClick();
+    result.found = std::nullopt;
+    answer (result);
+    CHECK (w.picture.getHint().startsWith ("There's nothing to go by yet"));
+    result.stillLoading = true;
+    find.onClick();
+    answer (result);
+    CHECK (w.picture.getHint().contains ("still loading"));
+    CHECK (w.picture.getKeyText() == "My own notes");
+
+    // An answer after the window has closed is ignored.
+    {
+        ui::EffectView closing (w.theme, w.project, w.insert);
+        closing.findKey = w.view.findKey;
+        dynamic_cast<ui::PitchPicture&> (closing.getPicture()).getFindButton().onClick();
+    }
+    result.found = songkey::Found { { 2, "major" }, true, { 4, "minor" }, 1.0 };
+    answer (result);
+    CHECK (w.picture.getKeyText() == "My own notes");
+}
+
+TEST_CASE ("The engine tells the pitch correction's window what was sung", "[engine][effects][pitch]")
+{
+    MixerResources resources;
+    resources.beginBuild();
+    auto effect = resources.effect ("insert-1", "pitch", 48000.0);
+    resources.endBuild();
+    REQUIRE (effect != nullptr);
+
+    const auto* type = dsp::findEffectType ("pitch");
+    dsp::EffectParameterValues values {};
+    for (size_t i = 0; i < type->parameters.size(); ++i)
+        values[i] = type->parameters[i].defaultValue;
+    values[dsp::pitchcorrection::speed] = 100.0f;
+    values[dsp::pitchcorrection::humanize] = 0.0f;
+
+    auto voice = test::sing (1.0, 48000.0, [] (double) { return 57.3; });
+    std::vector<dsp::PitchMoment> moments;
+    std::int64_t position = 0;
+
+    for (size_t i = 0; i + 480 <= voice.size(); i += 480)
+    {
+        effect->process (voice.data() + i, voice.data() + i, 480, values, {});
+        position = resources.pitchMoments ("insert-1", position, moments);
+    }
+
+    REQUIRE (moments.size() > 90);
+    CHECK (position == (std::int64_t) moments.size());
+    CHECK_THAT (moments[60].sung, WithinAbs (57.3, 0.03));
+    CHECK_THAT (moments[60].corrected, WithinAbs (57.0, 0.03));
+    CHECK (resources.pitchMoments ("no-such-insert", 5, moments) == 5);
 }

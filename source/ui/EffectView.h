@@ -36,6 +36,11 @@ public:
     /** What the effect is doing now, from the engine (see dsp::Effect::getMeter). */
     std::function<float()> meter;
 
+    /** For the pitch correction's window: what it did lately, and finding the song's key (see
+        EffectPicture). */
+    std::function<std::int64_t (std::int64_t position, std::vector<dsp::PitchMoment>& moments)> pitchMoments;
+    std::function<void (std::function<void (const KeySearch::Result&)>)> findKey;
+
     std::function<void()> onTitleChanged;
     std::function<void()> onEffectRemoved;
 

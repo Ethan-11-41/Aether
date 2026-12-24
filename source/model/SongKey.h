@@ -14,7 +14,7 @@
 namespace aether::songkey
 {
 
-/** A key: which note it's on (0 = C ... 11 = B), and "major" or "minor" (see Scales.h). */
+/** A key: which note it's on (0 = C ... 11 = B), and its scale's id (see Scales.h). */
 struct Key
 {
     int note = 0;
@@ -23,8 +23,11 @@ struct Key
     /** "C minor", "F#/Gb major". */
     juce::String getName() const;
 
-    /** Its seven notes, as bits (bit 0 = C ... 11 = B). */
+    /** Its notes, as bits (bit 0 = C ... 11 = B). */
     std::uint16_t getNotes() const noexcept;
+
+    /** True if its notes are written with flats (Bb rather than A#). */
+    bool usesFlats() const noexcept   { return scales::usesFlats (note, scales::isMinorLike (scales::find (scale))); }
 
     bool operator== (const Key&) const = default;
 };
@@ -45,7 +48,8 @@ struct Found
     double fit = 0.0;             // how much of what was heard is in the key (0 to 1)
 };
 
-/** The key that explains what was heard best. Nothing, if there's nothing to go by. */
+/** The key ("major" or "minor") that explains what was heard best. Nothing, if there's nothing to
+    go by. */
 std::optional<Found> find (const std::vector<Evidence>& heard);
 
 /** The song's MIDI notes, except on drum and muted tracks. */
@@ -69,6 +73,12 @@ std::vector<Part> partsToHear (const Project& project, double mostSeconds = 240.
 
 /** What was heard in a recording, for `find`. */
 Evidence evidenceOf (const dsp::notesheard::Heard& heard);
+
+/** The song's key, chosen or found ("off": none). */
+Key keyOf (const Project& project);
+
+/** The key a pitch correction goes by: the song's, or its own. Nothing if its notes are set by hand. */
+std::optional<Key> keyOf (const Project& project, const juce::ValueTree& pitchCorrection);
 
 /** The notes a pitch correction moves the voice to, as bits (bit 0 = C ... 11 = B). */
 std::uint16_t notesOf (const Project& project, const juce::ValueTree& pitchCorrection);

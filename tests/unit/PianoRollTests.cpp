@@ -370,3 +370,28 @@ TEST_CASE ("Right-clicking a selected note deletes the whole selection; right-dr
     f.project.getUndoManager().undo();
     CHECK (f.nodes().size() == 7);
 }
+
+TEST_CASE ("The piano roll's key menu can ask for the key to be found", "[ui][pianoroll][key]")
+{
+    Fixture f;
+    int asked = 0;
+    f.roll.onFindKey = [&] { ++asked; };
+
+    juce::ComboBox* keyBox = nullptr;
+    for (auto* child : f.roll.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (child); box != nullptr && box->getText().startsWith ("Key: "))
+            keyBox = box;
+    REQUIRE (keyBox != nullptr);
+    CHECK (keyBox->getText() == "Key: C");
+
+    keyBox->setSelectedId (6, juce::sendNotificationSync);
+    CHECK ((int) f.project.getState()[ids::songKey] == 5);
+    CHECK (keyBox->getText() == "Key: F");
+    CHECK (asked == 0);
+
+    // It's the menu's last entry; the menu goes on showing the key.
+    keyBox->setSelectedItemIndex (keyBox->getNumItems() - 1, juce::sendNotificationSync);
+    CHECK (asked == 1);
+    CHECK (keyBox->getText() == "Key: F");
+    CHECK ((int) f.project.getState()[ids::songKey] == 5);
+}

@@ -30,6 +30,9 @@ public:
         std::optional<songkey::Found> found;      // nothing: there's nothing to go by
         bool heardRecordings = false;             // not only from MIDI notes
         bool stillLoading = false;                // recordings that weren't loaded yet were left out
+
+        /** What was found, in a sentence: "The song is in C minor: 97% of what's played is in that key." */
+        juce::String describe() const;
     };
 
     /** Starts looking, instead of an earlier search. `done` is called with the result (on the UI
