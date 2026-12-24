@@ -112,6 +112,11 @@ Separate process:   plug-in scanner
   latency compensation, punch range, and loop takes (each pass is a take: the clip's offset
   moves by whole loop lengths to choose one). The clips are added in one undo step, replacing
   what was under them.
+- With punch in/out, what was played outside the region stays in the clip, out of sight: audio in
+  its file, MIDI as notes before `contentStart` or past the clip's end (0.18.1). If nothing is inside
+  the region, `Recorder::askToKeep` asks what to do with the recording, which stays whole until
+  there's an answer; when the song is closing, it's kept. A recording is never deleted without
+  asking.
 - Latency compensation: recorded clips read their file `latency` samples in, where latency is the
   round trip measured by `engine/LatencyProbe` (chirps out, matched against the input by
   cross-correlation), or the driver's figure until measured. Measurements are kept per device

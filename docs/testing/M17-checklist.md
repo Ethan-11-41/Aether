@@ -1,6 +1,6 @@
 # Milestone 17: what to test
 
-About 55 minutes. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
+About an hour. Install **Aether-Setup-0.18.1.exe** (0.18.0 with a round of fixes; you don't need
 0.18.0 first) from the newest green run on the
 [Actions page](https://github.com/Ethan-11-41/aether/actions) (under **Artifacts**). As before,
 if Windows blocks the download, check Windows Security > Protection history (see 0.12.0).
@@ -87,7 +87,7 @@ section 2.
 3. If a note ever keeps sounding, press **Stop** (twice if the song is playing) to end it, and tell
    me what you did just before.
 
-## 7. The first note of a recording
+## 7. Recordings that keep what you played
 
 1. Arm a MIDI track (**R** on the track), set the count-in to 1 bar (the box next to the
    metronome), press **R** on the computer keyboard and play a chord right on beat one, as you
@@ -95,6 +95,12 @@ section 2.
    **You should see** that first chord in the clip, at its very start.
 2. The same with the loop on, for two or three passes: the first chord of every pass should be
    there.
+3. Turn the loop off, drag over bars 5 and 6 in the strip at the top of the ruler, and press **P**
+   (Punch in/out: only record inside that region). The region turns red and says "Records only
+   here". Record a few notes from bar 1, and stop before the playhead reaches bar 5.
+   **You should see** a question: keep the recording, or delete it. Until now, Aether deleted it
+   without a word, so if a recording ever vanished on you, this may be why. Press P again to turn it
+   off.
 
 ## 8. Unplugging things and plugging them in again
 

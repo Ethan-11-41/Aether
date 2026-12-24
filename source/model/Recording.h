@@ -65,7 +65,11 @@ namespace recording
     struct MidiPlacement
     {
         std::int64_t timelineStart = 0, duration = 0;   // the clip, in samples
-        std::vector<NoteData> notes;                    // start and length in samples, from timelineStart
+
+        /** Start and length in samples, from timelineStart, sorted by start. With punch in/out, what
+            was played outside the region is here too (before 0, or past the duration): the clip
+            keeps it out of sight, and its edges can be dragged to get it back, as with audio. */
+        std::vector<NoteData> notes;
     };
 
     /** Places recorded notes, whose `start` and `length` count samples from the start of the
@@ -112,7 +116,8 @@ namespace edit
 
         bool isMidi = false;
         Tick midiStart = 0, midiLength = 0;
-        std::vector<NoteData> notes {};  // MIDI: start in ticks from midiStart
+        std::vector<NoteData> notes {};  // MIDI: start in ticks from midiStart - midiContentStart
+        Tick midiContentStart = 0;       // MIDI: how much of the notes comes before the clip, out of sight
     };
 
     /** Adds the clips of a recording (all tracks in one undo step), replacing whatever was on

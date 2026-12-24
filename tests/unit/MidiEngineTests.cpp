@@ -425,6 +425,40 @@ TEST_CASE ("A note played a little ahead of the start of a recording is kept", "
     CHECK (place ({ { 60, 100, -480000, 504000 } }) == Notes { { 60, 100, 48000, 24000 } });
 }
 
+TEST_CASE ("MIDI played outside the punch region is kept, out of sight", "[midi][recording][punch]")
+{
+    recording::Facts f;
+    f.punch = true;
+    f.loopStart = 48000;   // a second long
+    f.loopEnd = 96000;
+    f.lengthInSamples = 144000;
+
+    const std::vector<NoteData> before { { 60, 100, 1000, 12000 }, { 61, 100, 40000, 10000 } };
+    const std::vector<NoteData> after { { 70, 100, 100000, 5000 } };
+
+    auto all = before;
+    all.push_back ({ 62, 100, 30000, 40000 });   // held from before the region until inside it
+    all.push_back ({ 63, 100, 60000, 1000 });    // inside
+    all.push_back ({ 64, 100, 90000, 20000 });   // held from inside it until after
+    all.push_back (after[0]);
+
+    const auto placed = recording::placeMidi (f, all, rate);
+    REQUIRE (placed.has_value());
+    CHECK (placed->timelineStart == 48000);
+    CHECK (placed->duration == 48000);
+    CHECK (placed->notes == std::vector<NoteData> { { 60, 100, -47000, 12000 },
+                                                    { 62, 100, -18000, 18000 },   // up to the punch-in...
+                                                    { 61, 100, -8000, 10000 },
+                                                    { 62, 100, 0, 22000 },        // ...and from there on
+                                                    { 63, 100, 12000, 1000 },
+                                                    { 64, 100, 42000, 20000 },
+                                                    { 70, 100, 52000, 5000 } });
+
+    // Nothing inside the region: no clip there.
+    CHECK_FALSE (recording::placeMidi (f, before, rate).has_value());
+    CHECK_FALSE (recording::placeMidi (f, after, rate).has_value());
+}
+
 TEST_CASE ("Loop recording MIDI layers every pass into one clip", "[midi][recording][loop]")
 {
     recording::Facts f;

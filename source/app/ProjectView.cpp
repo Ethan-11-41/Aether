@@ -6,7 +6,9 @@
 
 #include "AppCommands.h"
 
+#include <limits>
 #include <map>
+#include <utility>
 
 #include "io/AudioImport.h"
 #include "model/Automation.h"
@@ -175,18 +177,41 @@ ProjectView::ProjectView (AppContext& context, Project& projectToShow)
         offerTimingAfterRecording (clipIds);
     };
     recorder->onProblem = [this] (const juce::String& problem) { showProblem ("Recording", problem); };
+    recorder->askToKeep = [this] (std::function<void (bool)> answer)
+    {
+        keepAnswer = std::move (answer);
+        keepBox = juce::AlertWindow::showScopedAsync (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle ("Keep this recording?")
+                .withMessage ("Punch in/out is on, so only what you play inside the loop region is recorded, and there's nothing "
+                              "of this recording in there.\n\nDo you want to keep all of it anyway, where you played it? (To record "
+                              "everywhere again, turn Punch in/out off: its button is next to Loop, or press P.)")
+                .withButton ("Keep it", 1)
+                .withButton ("Delete it", 2)
+                .withAssociatedComponent (this),
+            [this] (int result)
+            {
+                if (auto answered = std::exchange (keepAnswer, nullptr))
+                    answered (result != 2);   // (Escape keeps it, too)
+            });
+    };
     recorder->restartSoundCard = [&devices = ctx.devices] { devices.restartDevice(); };
 
     timeline->liveRecording = [this]
     {
         ui::TimelineComponent::LiveRecording live;
-        const auto status = recorder->getStatus();
+        const auto range = recorder->getRangeToKeep();
         const auto rate = ctx.engine.getCurrentSampleRate();
 
-        if (recorder->isActive() && status.recording && rate > 0.0)
+        if (! range.isEmpty() && rate > 0.0)
         {
+            const auto tempo = timeline::buildTempoMap (project);
             live.trackIds = recorder->getRecordingTracks();
-            live.start = timeline::buildTempoMap (project).secondsToTicks ((double) status.startSample / rate);
+            live.start = tempo.secondsToTicks ((double) range.getStart() / rate);
+
+            if (range.getEnd() < std::numeric_limits<std::int64_t>::max())
+                live.end = tempo.secondsToTicks ((double) range.getEnd() / rate);
         }
 
         return live;
@@ -276,6 +301,18 @@ void ProjectView::setKeyboardVisible (bool shouldBeVisible)
     ctx.settings.get().setValue (keyboardVisibleKey, keyboardVisible);
     resized();
     ctx.commands.commandStatusChanged();
+}
+
+void ProjectView::finishRecording()
+{
+    recorder->finishNow();
+
+    // Still being asked whether to keep the last one? There's no time for that now: it's kept.
+    if (auto answered = std::exchange (keepAnswer, nullptr))
+    {
+        keepBox.close();
+        answered (true);
+    }
 }
 
 void ProjectView::toggleRecording()

@@ -106,7 +106,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Automatic latency compensation | ✅ | Uses the measured round trip if measured, otherwise the driver's figure. |
 | Latency measurement (Audio settings) | ✅ | Tested against a simulated cable, to the sample. With laptop speakers and a microphone, the distance between them adds about 1 ms per 34 cm. |
 | Input monitoring (I) | ✅ | Through the track's effects and fader. Adds the round-trip delay you'd expect; there's no "direct monitoring" switch for interfaces that have it. |
-| Punch in/out (on the loop region) | ✅ | |
+| Punch in/out (on the loop region) | ✅ | The region is red while it's on. What was played outside it stays in the clip, out of sight (drag its edge). If nothing was played inside it, Aether asks whether to keep the recording (0.18.1). |
 | Loop recording into takes, choosing takes, splitting to combine takes | 🟡 | Simple version. Proper take lanes and comping come in M23. A pass you stopped in less than a quarter of the way through isn't offered as a take. |
 | New recordings replace what was under them | ✅ | Undo brings the old clips back. |
 | Recording MIDI | ✅ | Since 0.7.0. |
@@ -125,8 +125,8 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Sustain pedal and pitch bend | ✅ | The mod wheel works in the Synth (0.11.0). Other controllers (expression) are ignored for now. |
 | On-screen keyboard, computer-keyboard playing | ✅ | |
 | MIDI light in the toolbar | ✅ | |
-| Recording MIDI (count-in, punch, loop overdub, latency correction) | ✅ | The sustain pedal is recorded as longer notes, not as pedal movements. A first note played up to 0.1 s early is kept, at the start (0.18.1). |
-| MIDI clips: shown with notes; move, trim, split, duplicate, delete, rename | ✅ | No note editing yet: the piano roll is M9. Notes that start before a clip's left edge don't play (as in most DAWs). |
+| Recording MIDI (count-in, punch, loop overdub, latency correction) | ✅ | The sustain pedal is recorded as longer notes, not as pedal movements. A first note played up to 0.1 s early is kept, at the start (0.18.1). If no notes came in, Aether says so (0.18.1). |
+| MIDI clips: shown with notes; move, trim, split, duplicate, delete, rename | ✅ | Notes that start before a clip's left edge don't play (as in most DAWs). Trimmed-off notes stay in the clip, out of sight; editing the others doesn't bring them back (0.18.1). |
 | MIDI file import (.mid) | 🟡 | Notes only (with the sustain pedal as note lengths). A new project takes the file's tempo; otherwise Aether asks (0.8.0). Tempo changes, time signatures and other controllers in the file are ignored. MIDI export is M22. |
 | Choosing which MIDI keyboard plays which track | ⬜ | Every keyboard plays the selected/armed tracks. Per-track MIDI inputs come later. |
 | Mouse playing on the on-screen keyboard, real keyboards | 🟡 | Automatic tests use simulated keyboards; real ones are checked by hand (see the M6 checklist). |

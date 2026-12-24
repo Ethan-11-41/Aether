@@ -102,6 +102,7 @@ std::optional<MidiPlacement> placeMidi (const Facts& f, const std::vector<NoteDa
 
     MidiPlacement result;
     auto to = f.startSample + f.lengthInSamples;
+    auto punched = false;
 
     if (wentRound)
     {
@@ -116,6 +117,7 @@ std::optional<MidiPlacement> placeMidi (const Facts& f, const std::vector<NoteDa
         {
             result.timelineStart = std::max (result.timelineStart, f.loopStart);
             to = std::min (to, f.loopEnd);
+            punched = true;
         }
     }
 
@@ -126,6 +128,13 @@ std::optional<MidiPlacement> placeMidi (const Facts& f, const std::vector<NoteDa
 
     const auto early = (std::int64_t) std::llround (sampleRate * earlySeconds);
     const auto aWhile = (std::int64_t) std::llround (sampleRate * 0.25);
+    auto heard = 0;
+
+    const auto add = [&result] (const NoteData& n, std::int64_t from, std::int64_t until)
+    {
+        result.notes.push_back ({ n.pitch, n.velocity, (Tick) (from - result.timelineStart),
+                                  (Tick) std::max<std::int64_t> (1, until - from) });
+    };
 
     for (const auto& n : notes)
     {
@@ -157,23 +166,36 @@ std::optional<MidiPlacement> placeMidi (const Facts& f, const std::vector<NoteDa
         {
             const auto before = result.timelineStart - at;
             const auto after = end - result.timelineStart;
+            const auto shortest = std::min<std::int64_t> (length, early / 2);
 
-            if (before > early && after < aWhile)
-                continue;
+            if (before > early)
+            {
+                const auto goesOn = after >= aWhile;
+
+                // Played before the punch-in: kept, out of sight.
+                if (punched)
+                {
+                    const auto from = std::max (at, f.startSample);
+                    add (n, from, std::max (goesOn ? result.timelineStart : end, from + shortest));
+                }
+
+                if (! goesOn)
+                    continue;
+            }
 
             // It ends when it was let go (but a short one, such as a drum hit, isn't cut).
             at = result.timelineStart;
-            end = at + std::max (after, std::min<std::int64_t> (length, early / 2));
+            end = at + std::max (after, shortest);
         }
 
-        if (at >= to)
+        if (at >= to && ! punched)
             continue;
 
-        result.notes.push_back ({ n.pitch, n.velocity, (Tick) (at - result.timelineStart),
-                                  (Tick) std::max<std::int64_t> (1, std::min (end, to) - at) });
+        add (n, at, punched ? end : std::min (end, to));
+        heard += at < to ? 1 : 0;
     }
 
-    if (result.notes.empty())
+    if (heard == 0)
         return std::nullopt;
 
     std::sort (result.notes.begin(), result.notes.end(), [] (const NoteData& a, const NoteData& b) { return a.start < b.start; });
@@ -361,7 +383,12 @@ juce::StringArray edit::addRecordings (Project& project, const std::vector<Recor
             const auto id = addMidiClip (project, take.trackId, project.findTrack (take.trackId).getName(),
                                          take.midiStart, take.midiLength, take.notes, false);
             if (id.isNotEmpty())
+            {
+                if (take.midiContentStart > 0)
+                    clips::findClip (project, id).getState().setProperty (ids::contentStart, (juce::int64) take.midiContentStart, &undo);
+
                 clipIds.add (id);
+            }
 
             continue;
         }

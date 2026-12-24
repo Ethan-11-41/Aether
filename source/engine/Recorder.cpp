@@ -1,8 +1,10 @@
 // Aether - Copyright (C) 2026 The Aether authors. Licensed under the GNU AGPLv3 or later.
 #include "Recorder.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -182,6 +184,7 @@ struct Recorder::Session
     bool stopRequested = false;
     double stopRequestedAt = 0.0;     // (juce::Time::getMillisecondCounterHiRes)
     bool restartedSoundCard = false;
+    bool closing = false;             // the song is being closed: nothing can be asked
     int quietPolls = 0;               // polls in a row where it looked as if recording never started
 };
 
@@ -238,6 +241,13 @@ juce::String Recorder::start()
 
     if (rate <= 0.0 || engine.hasDeviceStopped())
         return "There's no sound card running, so nothing can be recorded. Choose one in Settings > Audio settings.";
+
+    const auto loop = timeline::getLoop (project);
+    const auto punch = (bool) project.getState()[ids::punch];
+
+    if (punch && loop.end > loop.start && engine.getTransportStatus().position >= loop.end)
+        return "Punch in/out is on, so only what you play inside the loop region is recorded, and the playhead is already past it.\n\n"
+               "To record here, turn Punch in/out off (its button is next to Loop, or press P).";
 
     const auto where = location();
     const auto folder = where.getAudioFolder();
@@ -342,12 +352,11 @@ juce::String Recorder::start()
 
     // What decides where the clips go: the loop, punch and latency, as they are now.
     const auto tempo = timeline::buildTempoMap (project);
-    const auto loop = timeline::getLoop (project);
     auto toSamples = [&tempo, rate] (Tick tick) { return (std::int64_t) std::llround (tempo.ticksToSeconds (tick) * rate); };
     newSession->facts.loopEnabled = loop.enabled;
     newSession->facts.loopStart = toSamples (loop.start);
     newSession->facts.loopEnd = toSamples (loop.end);
-    newSession->facts.punch = (bool) project.getState()[ids::punch];
+    newSession->facts.punch = punch;
     newSession->facts.latencySamples = latencySamples ? std::max (0, latencySamples()) : 0;
     newSession->midiTracks = armedMidi;
     newSession->midiLatency = midiLatencySamples ? std::max (0, midiLatencySamples()) : 0;
@@ -389,6 +398,7 @@ bool Recorder::finishNow (int timeoutMs)
     if (session == nullptr)
         return true;
 
+    session->closing = true;
     stop();
     const auto deadline = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
 
@@ -502,75 +512,43 @@ void Recorder::finish (const RecordingStatus& status)
 
     sync.setRecordingRing (nullptr);
 
-    const auto where = location();
-    std::vector<edit::RecordedTake> takes;
-
-    for (auto& f : session->files)
-    {
-        auto facts = session->facts;
-        facts.startSample = status.startSample;
-        facts.lengthInSamples = f.written;
-
-        const auto placement = recording::place (facts, rate);
-
-        if (! placement.has_value())
-        {
-            f.file.deleteFile();   // too short to be anything (e.g. stopped straight away)
-            continue;
-        }
-
-        takes.push_back ({ f.trackId,
-                           { relativePathInProject (where, f.file), f.name, rate, f.written },
-                           *placement });
-    }
-
-    // MIDI: the notes played, placed on every armed MIDI track.
     for (RecordedMidiMessage m; engine.takeRecordedMidi (m);)
         session->midi.push_back (m);
 
-    if (! session->midiTracks.isEmpty())
+    const auto troubled = dropped > 0 || writeFailed || interrupted;
+    auto takes = placeTakes (status, session->facts.punch);
+    auto ask = false;
+
+    // Nothing of it is inside the punch region: then it's all of it or nothing, but it isn't thrown
+    // away without asking.
+    if (takes.empty() && session->facts.punch)
     {
-        midi::NoteCollector collector;
-        for (const auto& m : session->midi)
-            collector.add (m.index, juce::MidiMessage (m.data, m.size));
-
-        auto facts = session->facts;
-        facts.startSample = status.startSample;
-        facts.lengthInSamples = status.frames;
-        facts.latencySamples = session->midiLatency;
-
-        if (const auto placed = recording::placeMidi (facts, collector.finish (status.frames), rate))
-        {
-            // Samples to ticks, through the tempo map.
-            const auto tempo = timeline::buildTempoMap (project);
-            auto toTick = [&tempo, rate] (std::int64_t sample) { return tempo.secondsToTicks ((double) sample / rate); };
-            const auto clipStart = toTick (placed->timelineStart);
-
-            edit::RecordedTake take;
-            take.isMidi = true;
-            take.midiStart = clipStart;
-            take.midiLength = toTick (placed->timelineStart + placed->duration) - clipStart;
-
-            for (const auto& n : placed->notes)
-            {
-                const auto from = placed->timelineStart + n.start;
-                take.notes.push_back ({ n.pitch, n.velocity, toTick (from) - clipStart,
-                                        std::max<Tick> (1, toTick (from + n.length) - toTick (from)) });
-            }
-
-            for (const auto& trackId : session->midiTracks)
-            {
-                take.trackId = trackId;
-                takes.push_back (take);
-            }
-        }
+        takes = placeTakes (status, false);
+        ask = ! takes.empty() && askToKeep != nullptr && ! troubled && ! session->closing;
     }
 
+    juce::Array<juce::File> files;
+
+    for (const auto& f : session->files)
+    {
+        if (f.placed)
+            files.add (f.file);
+        else
+            f.file.deleteFile();   // too short to be anything (e.g. stopped straight away)
+    }
+
+    const auto noNotesCame = takes.empty() && session->files.empty() && ! session->closing
+                          && status.frames > (std::int64_t) (3.0 * rate)
+                          && std::none_of (session->midi.begin(), session->midi.end(),
+                                           [] (const RecordedMidiMessage& m) { return juce::MidiMessage (m.data, m.size).isNoteOn(); });
+
+    const auto audioFolder = location().getAudioFolder().getFullPathName();
     session = nullptr;
-    const auto clipIds = edit::addRecordings (project, takes);
+    const auto clipIds = ask ? juce::StringArray() : edit::addRecordings (project, takes);
 
     juce::Logger::writeToLog ("Recording finished: " + juce::String (status.frames) + " samples, "
-                              + juce::String (clipIds.size()) + " clip(s)");
+                              + (ask ? juce::String ("all outside the punch region")
+                                     : juce::String (clipIds.size()) + " clip(s)"));
 
     juce::StringArray problems;
     const juce::String kept (clipIds.isEmpty() ? "Nothing was recorded until then." : "What was recorded until then is kept.");
@@ -581,17 +559,126 @@ void Recorder::finish (const RecordingStatus& status)
                       + " ms of it is silent. Closing other programs may help.");
 
     if (writeFailed)
-        problems.add ("Aether couldn't write any more of the recording to " + where.getAudioFolder().getFullPathName()
+        problems.add ("Aether couldn't write any more of the recording to " + audioFolder
                       + " (is the disk full, or was it unplugged?), so it ended there. " + kept);
     else if (interrupted)
         problems.add ("The microphone or sound card stopped (was it unplugged, or were its settings changed?), so the recording "
                       "ended there. " + kept);
+    else if (noNotesCame)
+        problems.add ("No notes came in, so there's nothing to keep. If you did play: is your keyboard switched on, and ticked "
+                      "in Settings > Audio settings? (Its light there shows when notes arrive.) To play with the computer's "
+                      "keys, click the on-screen keyboard first.");
 
     if (! problems.isEmpty())
         reportProblem (problems.joinIntoString ("\n\n"));
 
     if (onFinished)
         onFinished (clipIds);
+
+    if (ask)
+        askToKeep ([safeThis = juce::WeakReference<Recorder> (this), takes, files, answered = std::make_shared<bool> (false)] (bool keepIt)
+        {
+            if (std::exchange (*answered, true))
+                return;
+
+            if (! keepIt)
+            {
+                for (const auto& f : files)
+                    f.deleteFile();
+            }
+            else if (safeThis != nullptr)
+            {
+                const auto ids = edit::addRecordings (safeThis->project, takes);
+
+                if (safeThis->onFinished)
+                    safeThis->onFinished (ids);
+            }
+        });
+}
+
+std::vector<edit::RecordedTake> Recorder::placeTakes (const RecordingStatus& status, bool punch)
+{
+    const auto where = location();
+    const auto rate = session->sampleRate;
+    std::vector<edit::RecordedTake> takes;
+
+    auto facts = session->facts;
+    facts.startSample = status.startSample;
+    facts.punch = punch;
+
+    for (auto& f : session->files)
+    {
+        facts.lengthInSamples = f.written;
+        const auto placement = recording::place (facts, rate);
+        f.placed = placement.has_value();
+
+        if (f.placed)
+            takes.push_back ({ f.trackId,
+                               { relativePathInProject (where, f.file), f.name, rate, f.written },
+                               *placement });
+    }
+
+    if (session->midiTracks.isEmpty())
+        return takes;
+
+    // MIDI: the notes played, placed on every armed MIDI track.
+    midi::NoteCollector collector;
+    for (const auto& m : session->midi)
+        collector.add (m.index, juce::MidiMessage (m.data, m.size));
+
+    facts.lengthInSamples = status.frames;
+    facts.latencySamples = session->midiLatency;
+
+    if (const auto placed = recording::placeMidi (facts, collector.finish (status.frames), rate))
+    {
+        // Samples to ticks, through the tempo map. The notes count from the clip's start, or from the
+        // first one if that comes earlier (before the punch-in).
+        const auto tempo = timeline::buildTempoMap (project);
+        auto toTick = [&tempo, rate] (std::int64_t sample) { return tempo.secondsToTicks ((double) sample / rate); };
+        const auto clipStart = toTick (placed->timelineStart);
+        const auto origin = toTick (placed->timelineStart + std::min<Tick> (0, placed->notes.front().start));
+
+        edit::RecordedTake take;
+        take.isMidi = true;
+        take.midiStart = clipStart;
+        take.midiLength = toTick (placed->timelineStart + placed->duration) - clipStart;
+        take.midiContentStart = clipStart - origin;
+
+        for (const auto& n : placed->notes)
+        {
+            const auto from = placed->timelineStart + n.start;
+            take.notes.push_back ({ n.pitch, n.velocity, toTick (from) - origin,
+                                    std::max<Tick> (1, toTick (from + n.length) - toTick (from)) });
+        }
+
+        for (const auto& trackId : session->midiTracks)
+        {
+            take.trackId = trackId;
+            takes.push_back (take);
+        }
+    }
+
+    return takes;
+}
+
+juce::Range<std::int64_t> Recorder::getRangeToKeep() const
+{
+    const auto status = engine.getRecordingStatus();
+
+    if (session == nullptr || ! status.recording)
+        return {};
+
+    const auto& f = session->facts;
+    const auto hasRegion = f.loopEnd > f.loopStart;
+
+    if (hasRegion && f.loopEnabled && status.startSample < f.loopEnd && status.frames > f.loopEnd - status.startSample)
+        return { f.loopStart, f.loopEnd };   // it has gone round
+
+    if (! hasRegion || ! f.punch)
+        return { status.startSample, std::numeric_limits<std::int64_t>::max() };
+
+    const auto from = std::max (status.startSample, f.loopStart);
+    return { from, std::max (from, f.loopEnd) };
 }
 
 void Recorder::abandon (bool deleteFiles)

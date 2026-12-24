@@ -73,6 +73,12 @@ public:
     /** Creates the file for a take. (The tests pretend that the disk is full.) */
     std::function<std::unique_ptr<OutputFile> (const juce::File&)> openFile;
 
+    /** Called when a recording is over and punch in/out leaves nothing of it (nothing was played inside
+        the loop region). Call the function it's given, once: true adds the whole recording after all,
+        false deletes it. Without this hook the whole recording is added: a take is never thrown away
+        without asking. */
+    std::function<void (std::function<void (bool keepIt)>)> askToKeep;
+
     /** Stops the sound card and starts it again. For one that hangs: it never confirms that the
         recording has stopped, but closing it ends the recording with what it has. */
     std::function<void()> restartSoundCard;
@@ -80,6 +86,11 @@ public:
     /** A sound card that hasn't confirmed a stop after this long hangs. (It usually takes a few
         milliseconds; the tests don't wait this long.) */
     int hangsAfterMs = 2000;
+
+    /** The part of the song (in samples) that the running recording is for: from where it started, or
+        with punch in/out or once it has gone round a loop, the loop region. Empty if nothing is being
+        recorded. */
+    juce::Range<std::int64_t> getRangeToKeep() const;
 
     /** Checks on the engine now (the timer does this regularly; the tests call it directly). */
     void poll();
@@ -96,6 +107,7 @@ private:
         std::unique_ptr<juce::AudioFormatWriter> writer;   // writes to `output`
         std::vector<int> ringChannels;                     // which of the ring's channels go into this file
         std::int64_t written = 0;
+        bool placed = false;                               // it has (or will have) a clip
 
         void close (bool deleteIt)
         {
@@ -112,6 +124,7 @@ private:
 
     void timerCallback() override   { poll(); }
     void finish (const RecordingStatus& status);
+    std::vector<edit::RecordedTake> placeTakes (const RecordingStatus& status, bool punch);
     void abandon (bool deleteFiles);
     void reportProblem (const juce::String& problem);
     void endHangingSoundCard();
@@ -122,6 +135,8 @@ private:
     std::function<ProjectLocation()> location;
     std::function<int()> latencySamples, numInputChannels, midiLatencySamples;
     std::unique_ptr<Session> session;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Recorder)
 };
 
 } // namespace aether

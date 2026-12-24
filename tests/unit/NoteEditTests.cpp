@@ -7,6 +7,7 @@
 
 #include "model/ClipEdits.h"
 #include "model/EditCommands.h"
+#include "model/MidiClips.h"
 #include "model/NoteEdits.h"
 #include "model/Scales.h"
 
@@ -185,6 +186,66 @@ TEST_CASE ("Duplicating notes puts copies right after them", "[notes][model]")
     CHECK (pasted.size() == 2);
     f.project.getUndoManager().undo();
     CHECK (f.nodes().size() == 4);
+}
+
+TEST_CASE ("Editing notes doesn't bring back what was trimmed off their clip", "[notes][model]")
+{
+    // Sixteen quarter notes in four bars, trimmed to the first bar.
+    Fixture f;
+    std::vector<NoteData> scale;
+    for (int i = 0; i < 16; ++i)
+        scale.push_back ({ 60 + i, 100, i * q, q / 2 });
+
+    edit::addNotes (f.project, f.clipId, scale, "Add notes");
+    REQUIRE (f.clip().getLengthTicks() == 4 * bar);
+    REQUIRE (edit::trimClipEnd (f.project, f.clipId, bar));
+    REQUIRE (midi::audibleNotes (f.clip()).size() == 4);
+    const auto all = f.nodes();
+
+    SECTION ("One note moved")                      { edit::moveNotes (f.project, { all[0] }, q / 4, 0); }
+    SECTION ("All of them an octave up")            { edit::moveNotes (f.project, all, 0, 12); }
+    SECTION ("All of them longer")                  { edit::resizeNotes (f.project, all, q / 8, 1); }
+    SECTION ("All of them shorter")                 { edit::resizeNotes (f.project, all, -q / 8, 1); }
+    SECTION ("Quantized in the piano roll")         { edit::quantizeNotes (f.project, all, q, 1.0, 0.0, true); }
+    SECTION ("Quantized from the clip's menu")      { edit::quantizeClips (f.project, { f.clipId }, GridSize::eighth, 1.0, 1.0, true); }
+    SECTION ("One note duplicated inside the clip") { edit::duplicateNotes (f.project, { all[0] }, q / 4); }
+
+    CHECK (f.clip().getLengthTicks() == bar);
+    CHECK (midi::audibleNotes (f.clip()).size() <= 5);
+}
+
+TEST_CASE ("A note you hear stays heard: moved past the end of a trimmed clip, the clip grows", "[notes][model]")
+{
+    Fixture f;
+    edit::addNotes (f.project, f.clipId, { { 60, 100, 3 * q, 3 * q }, { 64, 100, 3 * bar, q } }, "Add notes");
+    REQUIRE (edit::trimClipEnd (f.project, f.clipId, bar));   // cuts the first note short, hides the second
+    const auto cut = f.nodes()[0], hidden = f.nodes()[1];
+
+    // Cut short, it stays cut short for as long as it's heard...
+    edit::moveNotes (f.project, { cut }, -q, 0);
+    CHECK (f.clip().getLengthTicks() == bar);
+    edit::moveNotes (f.project, { cut }, q, 0);
+    CHECK (f.clip().getLengthTicks() == bar);
+
+    SECTION ("...but it isn't lost")
+    {
+        edit::moveNotes (f.project, { cut }, q, 0);
+        CHECK (f.clip().getLengthTicks() == 2 * bar);
+    }
+
+    SECTION ("...or until it's made longer")
+    {
+        edit::resizeNotes (f.project, { cut }, q / 4, 1);
+        CHECK (f.clip().getLengthTicks() == 2 * bar);
+    }
+
+    // A hidden one can be moved to where it's heard.
+    SECTION ("A hidden note is heard again once it's moved into the clip")
+    {
+        edit::moveNotes (f.project, { hidden }, -3 * bar, 0);
+        CHECK (f.clip().getLengthTicks() == bar);
+        CHECK (midi::audibleNotes (f.clip()).size() == 2);
+    }
 }
 
 TEST_CASE ("Scales say which notes belong to them", "[notes][scales]")

@@ -27,27 +27,17 @@ namespace
         return note;
     }
 
-    /** Grows a clip so every note fits, to the end of the bar the last note ends in. (A repeating
-        pattern grows its pattern instead, to the end of the bar a note starts in after it, and
-        the clip too if it's shorter.) */
-    void growClipToFit (Project& project, juce::ValueTree clipNode)
+    /** Grows a clip so notes up to these ticks fit, to the end of the bar the last one ends in. (A
+        repeating pattern grows its pattern instead, to the end of the bar a note starts in after
+        it, and the clip too if it's shorter.) */
+    void growClip (Project& project, juce::ValueTree clipNode, Tick lastStart, Tick lastEnd)
     {
         const Clip clip (clipNode);
-        Tick lastEnd = 0;
-
-        for (const auto& n : clipNode)
-            if (n.hasType (ids::Note))
-                lastEnd = std::max (lastEnd, tickOf (n) + lengthOf (n));
 
         if (clip.isLooping())
         {
             // Here it's where notes start that counts: one that starts in the pattern can ring on
             // into the next repeat.
-            Tick lastStart = -1;
-            for (const auto& n : clipNode)
-                if (n.hasType (ids::Note))
-                    lastStart = std::max (lastStart, tickOf (n));
-
             if (lastStart < clip.getPatternLength())
                 return;
 
@@ -75,20 +65,80 @@ namespace
         clipNode.setProperty (ids::length, (juce::int64) (barEnd - clip.getStart()), &project.getUndoManager());
     }
 
-    void grow (Project& project, const NoteNodes& changed)
+    /** Grows the notes' clips so these notes fit. */
+    void growToFit (Project& project, const NoteNodes& notes)
     {
-        juce::Array<juce::ValueTree> clipsDone;
+        struct Needed { juce::ValueTree clip; Tick lastStart = 0, lastEnd = 0; };
+        std::vector<Needed> clips;
 
-        for (const auto& n : changed)
+        for (const auto& n : notes)
         {
             const auto clip = n.getParent();
-            if (clip.isValid() && ! clipsDone.contains (clip))
+            if (! clip.isValid())
+                continue;
+
+            auto known = std::find_if (clips.begin(), clips.end(), [&clip] (const Needed& c) { return c.clip == clip; });
+            if (known == clips.end())
+                known = clips.insert (clips.end(), { clip });
+
+            known->lastStart = std::max (known->lastStart, tickOf (n));
+            known->lastEnd = std::max (known->lastEnd, tickOf (n) + lengthOf (n));
+        }
+
+        for (const auto& c : clips)
+            growClip (project, c.clip, c.lastStart, c.lastEnd);
+    }
+
+    /** Remembers which notes were heard before an edit. Their clips then grow where needed, so they're
+        still heard, and still whole if they were. Notes that were hidden by trimming their clip stay
+        hidden (a clip that grew for those would bring back everything that was trimmed off). */
+    class HeardNotes
+    {
+    public:
+        explicit HeardNotes (const NoteNodes& notes)
+        {
+            for (const auto& n : notes)
             {
-                clipsDone.add (clip);
-                growClipToFit (project, clip);
+                const Clip clip (n.getParent());
+                const auto start = tickOf (n);
+
+                if (! clip.isValid() || ! startsIn (clip, start))
+                    continue;
+
+                (clip.isLooping() || start + lengthOf (n) <= endOf (clip) ? whole : cutShort).push_back (n);
             }
         }
-    }
+
+        void growClips (Project& project) const
+        {
+            auto toFit = whole;
+
+            for (const auto& n : cutShort)
+                if (! startsIn (Clip (n.getParent()), tickOf (n)))
+                    toFit.push_back (n);
+
+            growToFit (project, toFit);
+        }
+
+        /** The same, but whole from now on, whether they were or not. */
+        void growClipsToWhole (Project& project) const
+        {
+            auto toFit = whole;
+            toFit.insert (toFit.end(), cutShort.begin(), cutShort.end());
+            growToFit (project, toFit);
+        }
+
+        static bool startsIn (const Clip& clip, Tick start)
+        {
+            return clip.isLooping() ? start < clip.getPatternLength()
+                                    : start >= clip.getContentStart() && start < endOf (clip);
+        }
+
+    private:
+        static Tick endOf (const Clip& clip)   { return clip.getContentStart() + clip.getLengthTicks(); }
+
+        NoteNodes whole, cutShort;   // cut short by the end of their clip
+    };
 
     void begin (Project& project, bool newUndoStep, const juce::String& name)
     {
@@ -160,7 +210,7 @@ juce::ValueTree edit::addNote (Project& project, const juce::String& clipId, con
     begin (project, newUndoStep, "Add note");
     auto node = makeNote (note);
     clip.getState().appendChild (node, &project.getUndoManager());
-    growClipToFit (project, clip.getState());
+    growToFit (project, { node });
     return node;
 }
 
@@ -182,7 +232,7 @@ NoteNodes edit::addNotes (Project& project, const juce::String& clipId, const st
         added.push_back (node);
     }
 
-    growClipToFit (project, clip.getState());
+    growToFit (project, added);
     return added;
 }
 
@@ -227,6 +277,7 @@ void edit::moveNotes (Project& project, const NoteNodes& notesToEdit, Tick delta
 
     begin (project, newUndoStep, plural (notes, "Move note", "Move notes"));
     auto& undo = project.getUndoManager();
+    const HeardNotes heard (notes);
 
     for (auto n : notes)
     {
@@ -234,7 +285,7 @@ void edit::moveNotes (Project& project, const NoteNodes& notesToEdit, Tick delta
         if (deltaPitch != 0)  n.setProperty (ids::pitch, (int) n[ids::pitch] + deltaPitch, &undo);
     }
 
-    grow (project, notes);
+    heard.growClips (project);
 }
 
 void edit::resizeNotes (Project& project, const NoteNodes& notesToEdit, Tick deltaLength, Tick minimumLength, bool newUndoStep)
@@ -247,11 +298,15 @@ void edit::resizeNotes (Project& project, const NoteNodes& notesToEdit, Tick del
 
     begin (project, newUndoStep, plural (notes, "Change note length", "Change note lengths"));
     auto& undo = project.getUndoManager();
+    const HeardNotes heard (notes);
 
     for (auto n : notes)
         n.setProperty (ids::length, (juce::int64) std::max (std::max<Tick> (1, minimumLength), lengthOf (n) + deltaLength), &undo);
 
-    grow (project, notes);
+    if (deltaLength > 0)
+        heard.growClipsToWhole (project);
+    else
+        heard.growClips (project);
 }
 
 void edit::setNoteVelocity (Project& project, const NoteNodes& notesToEdit, int velocity, bool newUndoStep)
@@ -292,6 +347,7 @@ void edit::quantizeNotes (Project& project, const NoteNodes& notesToEdit, Tick s
 
     project.getUndoManager().beginNewTransaction ("Quantize");
     auto& undo = project.getUndoManager();
+    const HeardNotes heard (notes);
 
     for (auto n : notes)
     {
@@ -307,7 +363,7 @@ void edit::quantizeNotes (Project& project, const NoteNodes& notesToEdit, Tick s
         n.setProperty (ids::length, (juce::int64) (newEnd - newStart), &undo);
     }
 
-    grow (project, notes);
+    heard.growClips (project);
 }
 
 bool edit::quantizeClips (Project& project, const juce::StringArray& clipIds, GridSize grid, double strength, double swing, bool ends)
@@ -336,6 +392,7 @@ bool edit::quantizeClips (Project& project, const juce::StringArray& clipIds, Gr
 
     project.getUndoManager().beginNewTransaction ("Quantize");
     auto& undo = project.getUndoManager();
+    const HeardNotes heard (all);
 
     for (auto n : all)
     {
@@ -353,7 +410,7 @@ bool edit::quantizeClips (Project& project, const juce::StringArray& clipIds, Gr
         n.setProperty (ids::length, (juce::int64) (newEnd - newStart), &undo);
     }
 
-    grow (project, all);
+    heard.growClips (project);
     return true;
 }
 
@@ -367,6 +424,7 @@ void edit::humanizeNotes (Project& project, const NoteNodes& notesToEdit, Tick t
 
     project.getUndoManager().beginNewTransaction ("Humanize");
     auto& undo = project.getUndoManager();
+    const HeardNotes heard (notes);
 
     for (auto n : notes)
     {
@@ -380,7 +438,7 @@ void edit::humanizeNotes (Project& project, const NoteNodes& notesToEdit, Tick t
             n.setProperty (ids::velocity, juce::jlimit (1, 127, (int) n[ids::velocity] + random.nextInt ({ -velocity, velocity + 1 })), &undo);
     }
 
-    grow (project, notes);
+    heard.growClips (project);
 }
 
 NoteNodes edit::duplicateNotes (Project& project, const NoteNodes& notesToEdit, Tick step)
@@ -406,6 +464,7 @@ NoteNodes edit::duplicateNotes (Project& project, const NoteNodes& notesToEdit, 
         shift = (shift + step - 1) / step * step;
 
     project.getUndoManager().beginNewTransaction (plural (notes, "Duplicate note", "Duplicate notes"));
+    NoteNodes copiesOfHeard;
 
     for (const auto& n : notes)
     {
@@ -418,9 +477,12 @@ NoteNodes edit::duplicateNotes (Project& project, const NoteNodes& notesToEdit, 
         auto copy = makeNote (data);
         parent.appendChild (copy, &project.getUndoManager());
         copies.push_back (copy);
+
+        if (HeardNotes::startsIn (Clip (parent), tickOf (n)))
+            copiesOfHeard.push_back (copy);
     }
 
-    grow (project, copies);
+    growToFit (project, copiesOfHeard);
     return copies;
 }
 

@@ -38,6 +38,7 @@ add_executable(aether_tests
     unit/ProjectFileTests.cpp
     unit/ProjectModelTests.cpp
     unit/ProjectSessionTests.cpp
+    unit/RecorderTests.cpp
     unit/RecordingEngineTests.cpp
     unit/RecordingModelTests.cpp
     unit/SamplerEditorTests.cpp

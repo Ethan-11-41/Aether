@@ -40,6 +40,15 @@ fixed.
   usually play slightly ahead. A note up to a tenth of a second early now starts with the
   recording, and so does a chord you already hold when it starts. The pedal counts too if it's
   already down.
+- **Punch in/out could throw a recording away without a word.** While it's on (a single press of P
+  does that), only what you play inside the loop region is kept, and a recording that never got
+  there was deleted. Aether now asks whether to keep it, and says so before you play if the playhead
+  is already past the region. MIDI notes played outside the region are no longer lost either: as
+  with audio, drag the clip's edge to get them back.
+- **A MIDI recording in which no notes came in** disappeared without a word. Aether now says so, and
+  what to check.
+- **Editing a note in a trimmed MIDI clip** (moving it, quantizing, and so on) brought back everything
+  you had trimmed off its end. What you trim off now stays off, until you drag the edge out again.
 - **A MIDI keyboard that was turned off and on again** (or unplugged and plugged back in) while
   Aether was open stayed silent until Aether was restarted. It now works again by itself within a
   few seconds, and notes or a pedal held at that moment are let go.
@@ -93,6 +102,8 @@ fixed.
   stems, on several cores, and a stem only plays its own track. A one-minute song with six
   stretched recordings: 7 seconds instead of 60. You can see how many clips are still to be
   stretched, and cancel at any time.
+- **While punch in/out is on, the loop region is red** and says "Records only here", and while you
+  record, the tracks show where the clip will be.
 - **New warp markers go exactly on the hit** under the mouse (hold Alt for exactly where you
   click).
 - **Fix timing** and **Quantize** in a clip's right-click menu work on notes and recordings

@@ -51,7 +51,7 @@ public:
     bool isWritingAutomation() const noexcept         { return automationRecorder.isEnabled(); }
 
     /** If recording, stops and adds the recorded clips now (before the project is closed). */
-    void finishRecording()                            { recorder->finishNow(); }
+    void finishRecording();
 
     /** Shows or hides the mixer below the timeline (remembered between sessions). */
     void setMixerVisible (bool shouldBeVisible);
@@ -229,6 +229,8 @@ private:
     juce::Rectangle<int> toolbarArea, laneHeaderArea;
     std::unique_ptr<juce::FileChooser> fileChooser;
     juce::ScopedMessageBox messageBox;
+    juce::ScopedMessageBox keepBox;                 // "Keep this recording?"...
+    std::function<void (bool keepIt)> keepAnswer;   // ...and what to call with the answer
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ProjectView)
 };

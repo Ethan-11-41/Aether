@@ -12,8 +12,9 @@
     same object through edits, undo and redo, so the piano roll can keep its selection.
 
     Every function is one undo step, except where `newUndoStep` is false: a drag starts with one
-    step and continues it, so a whole drag undoes at once. When notes end past the clip's end, the
-    clip grows to the end of that bar.
+    step and continues it, so a whole drag undoes at once. When new or edited notes end past the
+    clip's end, the clip grows to the end of that bar. Notes that were trimmed off their clip don't
+    count: they can be edited along with the others, but they stay hidden.
 */
 namespace aether
 {

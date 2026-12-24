@@ -42,11 +42,15 @@ public:
 
     juce::String getTooltip() override
     {
-        return getMouseXYRelative().y < loopStripHeight
-                   ? "Loop: drag here to choose the part of the song to repeat, drag its edges to change it. "
-                     "Double-click (or press L) to switch looping on or off."
-                   : "Click or drag here to move the playhead.";
+        if (getMouseXYRelative().y >= loopStripHeight)
+            return "Click or drag here to move the playhead.";
+
+        return juce::String ("Loop: drag here to choose the part of the song to repeat, drag its edges to change it. "
+                             "Double-click (or press L) to switch looping on or off.")
+             + (isPunchOn() ? "\n\nPunch in/out is on: only what you play inside this region is recorded. Press P to turn that off." : "");
     }
+
+    bool isPunchOn() const   { return (bool) owner.project.getState()[ids::punch]; }
 
     void paint (juce::Graphics& g) override
     {
@@ -66,11 +70,20 @@ public:
 
         if (x2 > 0.0f && x1 < (float) getWidth())
         {
+            // Red while punch in/out is on: this is the only part that's recorded.
+            const auto punch = isPunchOn();
             const juce::Rectangle<float> range (x1, 1.0f, x2 - x1, (float) loopStripHeight - 2.0f);
-            g.setColour (colours.accent.withAlpha (loop.enabled ? 0.85f : 0.28f));
+            g.setColour ((punch && ! loop.enabled ? colours.meterHigh : colours.accent).withAlpha (loop.enabled ? 0.85f : 0.28f));
             g.fillRoundedRectangle (range, 3.0f);
-            g.setColour (colours.accent);
-            g.drawRoundedRectangle (range, 3.0f, 1.0f);
+            g.setColour (punch ? colours.meterHigh : colours.accent);
+            g.drawRoundedRectangle (range, 3.0f, punch ? 1.5f : 1.0f);
+
+            if (punch)
+            {
+                g.setColour (loop.enabled ? colours.accentText : colours.text);
+                g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+                g.drawText ("Records only here", range.getIntersection (strip.toFloat()).reduced (5.0f, 0.0f), juce::Justification::centredLeft, false);
+            }
         }
 
         // Bar numbers and lines.
@@ -646,16 +659,27 @@ public:
                 if (row < 0)
                     continue;
 
-                const auto x1 = (float) owner.view.tickToX (live.start);
-                const auto x2 = (float) owner.view.tickToX (std::max (live.start, playhead));
-                const auto area = juce::Rectangle<float> (x1, (float) (rows.trackTop (row) - scrollY) + 2.0f, std::max (2.0f, x2 - x1), (float) rowHeight - 4.0f);
+                const auto draw = [&, this] (Tick from, Tick to, float strength, const char* text)
+                {
+                    const auto x1 = (float) owner.view.tickToX (from);
+                    const auto x2 = (float) owner.view.tickToX (to);
+                    const auto area = juce::Rectangle<float> (x1, (float) (rows.trackTop (row) - scrollY) + 2.0f, std::max (2.0f, x2 - x1), (float) rowHeight - 4.0f);
 
-                g.setColour (colours.meterHigh.withAlpha (0.35f));
-                g.fillRoundedRectangle (area, 4.0f);
-                g.setColour (colours.meterHigh);
-                g.drawRoundedRectangle (area, 4.0f, 1.5f);
-                g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-                g.drawText ("Recording", area.reduced (6.0f, 3.0f), juce::Justification::topLeft, false);
+                    g.setColour (colours.meterHigh.withAlpha (0.35f * strength));
+                    g.fillRoundedRectangle (area, 4.0f);
+                    g.setColour (colours.meterHigh.withAlpha (strength));
+                    g.drawRoundedRectangle (area, 4.0f, 1.5f);
+                    g.setColour (colours.meterHigh);
+                    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+                    g.drawText (text, area.reduced (6.0f, 3.0f), juce::Justification::topLeft, false);
+                };
+
+                // With punch in/out: the whole of what it's going to record.
+                if (live.end.has_value())
+                    draw (live.start, *live.end, 0.4f, playhead < live.start ? "Will record here" : "");
+
+                if (playhead >= live.start || ! live.end.has_value())
+                    draw (live.start, juce::jlimit (live.start, std::max (live.start, live.end.value_or (playhead)), playhead), 1.0f, "Recording");
             }
         }
 
@@ -2247,6 +2271,13 @@ void TimelineComponent::updatePlayhead()
         repaint (x - 6, 0, 13, height);
         lastPlayheadX = x;
     }
+
+    // What a recording draws changes at the playhead, except when it starts, ends or is punched in.
+    const auto live = liveRecording ? liveRecording() : LiveRecording();
+    const auto nowDrawn = live.trackIds.isEmpty() ? 0 : status.position < live.start ? 1 : 2;
+
+    if (std::exchange (liveDrawn, nowDrawn) != nowDrawn)
+        repaintAll();
 }
 
 void TimelineComponent::paint (juce::Graphics& g)

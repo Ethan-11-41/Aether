@@ -75,6 +75,7 @@ public:
     {
         juce::StringArray trackIds;
         Tick start = 0;
+        std::optional<Tick> end {};   // (punch in/out: only up to here)
     };
 
     std::function<LiveRecording()> liveRecording;
@@ -230,6 +231,7 @@ private:
     Tick dropTick = 0;
 
     int lastPlayheadX = -1000;
+    int liveDrawn = 0;   // recording: 0 = no, 1 = waiting for the punch-in, 2 = yes
     Tick lastPlayheadPosition = 0;
     bool updatingScrollBar = false;
 
