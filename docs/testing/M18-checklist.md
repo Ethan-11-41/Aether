@@ -50,8 +50,10 @@ a little out of tune is ideal, and long notes show it best.
 1. Choose the preset **Robotic (the auto-tune sound)**. **You should see** the blue line become flat
    steps, and hear the well-known effect.
 2. Try **Tight pop vocal** and **Light touch** too.
-3. Listen for clicks, a rough or underwater sound, or a note that jumps to the wrong place. If you
-   hear one, note where in the song and which preset.
+3. **If many notes jump to the wrong place, the key is probably wrong**: try the other key it
+   offered, or choose it yourself. The key matters far more than how good the recording is.
+4. Listen for clicks, a rough or underwater sound, or a single note that goes wrong. If you hear
+   one, note where in the song and which preset.
 
 ## 3. Choosing the notes yourself
 

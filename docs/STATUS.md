@@ -289,7 +289,7 @@ Current version: **0.19.0** (Milestone 18: pitch correction)
 
 | Feature | Status | Notes |
 |---|---|---|
-| Pitch correction ("auto-tune") as an effect: key, scale, speed, humanize, amount | ✅ | From a gentle touch-up to the robotic sound. Follows one voice (or an instrument playing one note at a time) from 65 to 1400 Hz; use it on one voice, not on chords or a whole song (there it mostly does nothing, but pulls at a note now and then). Tested automatically and measured on real recordings (singers, speech, saxophone, cello, violin, flute...): at full speed, sung notes end up within a hundredth of a semitone, and the voice sounds as clear as before. How it sounds on **your** voice is in the M18 checklist. |
+| Pitch correction ("auto-tune") as an effect: key, scale, speed, humanize, amount | ✅ | From a gentle touch-up to the robotic sound. Follows one voice (or an instrument playing one note at a time) from 65 to 1400 Hz; use it on one voice, not on chords or a whole song (there it mostly does nothing, but pulls at a note now and then). Tested automatically and measured on real recordings (singers, speech, saxophone, cello, violin, flute...): at full speed, sung notes end up within a hundredth of a semitone, and the voice sounds as clear as before; noise, hum and echo in the recording hardly matter, but the right key does. How it sounds on **your** voice is in the M18 checklist. |
 | Its window: what was sung and where it went, drawn as the song plays; keys to allow or leave out notes | ✅ | |
 | Harmonies (a third, a fifth, a sixth, an octave), following the key | ✅ | One harmony per effect, mixed with the voice. |
 | A deeper or lighter voice (Character) | ✅ | Changes the voice's sound without its pitch. |
