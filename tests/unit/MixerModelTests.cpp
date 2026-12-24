@@ -453,8 +453,8 @@ TEST_CASE ("A chain adds its effects with their presets, to several tracks, in o
 
     const auto* chain = dsp::findEffectChain ("Vocal: clear and up front");
     REQUIRE (chain != nullptr);
-    CHECK_FALSE (edit::hasRoomForEffects (project, full, (int) chain->steps.size()));
-    CHECK (edit::hasRoomForEffects (project, a, (int) chain->steps.size()));
+    CHECK_FALSE (edit::hasRoomForChain (project, full, *chain));
+    CHECK (edit::hasRoomForChain (project, a, *chain));
 
     const auto added = edit::addEffectChain (project, { a, b, full }, chain->name);
     CHECK (added.size() == 2 * (int) chain->steps.size());

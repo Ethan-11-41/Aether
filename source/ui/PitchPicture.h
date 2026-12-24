@@ -39,7 +39,8 @@ public:
     juce::String getHint() const;                          // what's written under the keys
     int getNumMomentsShown() const noexcept                { return (int) shown.size(); }
 
-    /** "A4, 32 cents flat": the note sung just now (empty when there's none). */
+    /** "A4, 32 cents flat": how far the voice is just now from the nearest note it may be moved
+        to (empty when nobody sings). */
     juce::String getSungText() const;
 
 private:
@@ -54,6 +55,7 @@ private:
     void findStretches();
     void drawKeys (juce::Graphics&) const;
     void drawLines (juce::Graphics&) const;
+    void drawCaption (juce::Graphics&) const;
     void search();
     void showFound (const juce::String& text, std::optional<songkey::Key> otherKey = {});
     void useOtherKey();
@@ -67,7 +69,7 @@ private:
     std::optional<songkey::Key> foundKey, otherKey;
     bool searching = false;
     int hovering = -1;
-    juce::Rectangle<float> panelArea, keysArea, textArea, graphArea;
+    juce::Rectangle<float> panelArea, keysArea, textArea, captionArea, graphArea;
 
     std::int64_t position = 0;                             // the next moment to ask for
     std::vector<dsp::PitchMoment> fresh, shown;            // just arrived; in the picture (the newest last)

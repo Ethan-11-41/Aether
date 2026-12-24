@@ -156,6 +156,32 @@ TEST_CASE ("Mixer strips make room when a channel has more than three effects", 
     CHECK (f.mixer.getMinimumHeight() == smallest);
 }
 
+TEST_CASE ("Adding an effect opens its window, wherever it goes in the strip", "[ui][mixer][effects]")
+{
+    Fixture f;
+    juce::StringArray opened;
+    f.mixer.onOpenEffect = [&] (const juce::String& insertId) { opened.add (insertId); };
+    auto* strip = f.mixer.findStrip (f.ids[0]);
+
+    strip->addEffect ("reverb", { f.ids[0] });
+    strip->addEffect ("pitch", { f.ids[1], f.ids[0] });      // (this one goes first)
+    strip->addEffect ("delay", { f.ids[0] });
+
+    const auto inserts = mixer::insertsOf (f.project, f.ids[0]);
+    REQUIRE (inserts.size() == 3);
+    CHECK (inserts[0][ids::type].toString() == "pitch");
+    CHECK (inserts[1][ids::type].toString() == "reverb");
+    CHECK (inserts[2][ids::type].toString() == "delay");
+    CHECK (opened == juce::StringArray { inserts[1][ids::id].toString(), inserts[0][ids::id].toString(), inserts[2][ids::id].toString() });
+    CHECK (mixer::insertsOf (f.project, f.ids[1]).size() == 1);
+
+    // No room left on this strip: nothing opens.
+    while (! edit::addInsert (f.project, f.ids[0], "eq").isEmpty()) {}
+    strip->addEffect ("pitch", { f.ids[0], f.ids[2] });
+    CHECK (opened.size() == 3);
+    CHECK (mixer::insertsOf (f.project, f.ids[2]).size() == 1);
+}
+
 TEST_CASE ("Meters on the track headers and the mixer show the levels they are given", "[ui][mixer][meters]")
 {
     Fixture f;

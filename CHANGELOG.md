@@ -6,6 +6,42 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24 - Milestone 18: pitch correction
+
+### Added
+- **Pitch correction** ("auto-tune"): the first effect in the mixer's **+ Effect** menu. It moves a
+  voice, or an instrument playing one note at a time, to the notes of the song's key, and the voice
+  keeps its own sound.
+  - **Speed** goes from gentle (nobody notices) to instant (the robotic sound). **Humanize** leaves
+    held notes some of their natural movement, and **Amount** says how far it goes.
+  - It follows the **song's key**, or a key of its own. Click the keys in its window to leave out a
+    note, or to allow one.
+  - **Transpose** adds a harmony that stays in the key (a third above is 3 or 4 semitones, whichever
+    fits). **Character** makes a voice deeper or lighter without changing its notes. **Tuning** is
+    for songs that aren't tuned to A = 440 Hz.
+  - Its **window** draws what was sung and where it was moved to as the song plays, and says how far
+    off each note is.
+  - **13 presets**: from Natural and Light touch to Tight pop vocal and Robotic, harmonies (a third,
+    a fifth, a sixth, an octave), and Deeper voice, Lighter voice, Giant and Chipmunk.
+- **Find the key**: Aether works out which key the song is in, from its notes, or by listening to
+  its recordings. It's a button in the pitch correction's window, and in the piano roll's key menu.
+  If two keys fit nearly as well, it says so, and one click tries the other.
+- **Two ready-made chains** for vocals: "in tune, clear and up front" and "robotic (auto-tune)".
+
+### Changed
+- **Tracks stay in time whatever effects they have.** Pitch correction has to listen 18 ms ahead, so
+  Aether plays its track that much earlier, and everything is still heard at its own time: through
+  buses and sends, around loops, and in exports. (What you sing or play live can't be played
+  earlier: with pitch correction on, you hear yourself 18 ms late while you sing. The recording
+  isn't affected.)
+- The key and scale chosen in the piano roll are now the whole song's: pitch correction follows them.
+
+### Fixed
+- **A limiter made its track 1.5 ms late.** It's in time now.
+- **A damaged audio file could silence an effect for good**: one broken value in it was enough for
+  the Filter, Delay or Reverb to go quiet until it was removed. Such values are now played as
+  silence.
+
 ## [0.18.1] - 2026-12-24
 
 A careful check of 0.17.1 and 0.18.0 (timing, stretching, sound effects), of playing and

@@ -22,7 +22,7 @@ how quickly testing rounds come back. It will keep being updated.
 | ✅ **M1** | Project document | Add/rename/delete/reorder/colour tracks, undo/redo everything, save/load, recover after a crash, pick recent projects on a start screen |
 | ✅ **M2** | Time & transport | Play/stop, loop, set BPM and time signature, add tempo changes (jumps and ramps), use the metronome with count-in |
 | ✅ **M3** | Arrangement & audio clips | Drag audio files in, see waveforms, zoom/scroll, move/trim/split/duplicate/fade/loop clips, snap to grid, nudge by grid or ms |
-| ✅ **M4** | Mixer | Volume, pan, mute, solo, meters, buses, sends, master, insert slots (two temporary basic effects, replaced in M13). (Delay compensation moved to M19, where plug-ins first add delay.) |
+| ✅ **M4** | Mixer | Volume, pan, mute, solo, meters, buses, sends, master, insert slots (two temporary basic effects, replaced in M13). (Delay compensation came with M18, where effects first add delay.) |
 | ✅ **M5** | Recording | Record from any input with monitoring, count-in, punch in/out, loop-record multiple takes, automatic latency compensation + calibration |
 | ✅ **M6** | MIDI tracks | Record and play MIDI from a keyboard, the on-screen keyboard or your computer keyboard; a starter synth; basic MIDI file import |
 | ✅ **M7** | Export | Export the mix and per-track stems to WAV, FLAC and MP3 |
@@ -41,8 +41,8 @@ how quickly testing rounds come back. It will keep being updated.
 | ✅ **M15** | **Timing for MIDI** (moved up, Nov 2026): find the tempo of a free performance, then either straighten it to one steady tempo (default; with a strength amount) or make the song's tempo follow the playing (like Logic's Smart Tempo); quantize whole tracks or selected clips from the timeline. Offered from a clip's menu (default), and optionally after recording without the metronome |
 | ✅ **M16** | **Sound effects and cinematic sounds** (moved up, Nov 2026): risers, downlifters, impacts, booms, whooshes and reverse swells, made to the song's tempo and added from the timeline; a Cinematic drum kit (taiko, big toms, hits) |
 | ✅ **M17** | **Stretching and audio timing** (moved up): time-stretching and pitch-shifting (Signalsmith Stretch); audio clips that follow tempo changes; tempo detection, Fix timing and quantize for recorded audio, with warp markers you can drag; loops (and recordings made with the metronome, and sound effects) that follow the project tempo; transposing audio clips |
-| M18 | **Pitch correction** ("auto-tune", moved up): a real-time effect with key, scale, speed (natural to robotic) and humanize; note-by-note editing of recorded vocals later |
-| M19 | VST3 hosting: safe scanning, blacklist, browser, favourites, presets, plug-in delay compensation |
+| ✅ **M18** | **Pitch correction** ("auto-tune", moved up): a real-time effect with key, scale, speed (natural to robotic) and humanize, harmonies and a deeper or lighter voice; finding the song's key; tracks stay in time whatever their effects. Note-by-note editing of recorded vocals later |
+| M19 | VST3 hosting: safe scanning, blacklist, browser, favourites, presets; tracks with plug-ins stay in time (as with M18's effects) |
 | M20 | MIDI learn for any knob |
 | M21 | Built-in sound library v1 (procedurally generated kits, one-shots, loops, presets) |
 | M22 | Full MIDI file and stem import/export |

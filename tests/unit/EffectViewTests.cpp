@@ -371,20 +371,22 @@ TEST_CASE ("The pitch correction's window draws what's sung, and stands still in
     edit::setScale (w.project, 3, "major");
     w.sing (70.25f, 70.0f, 0.5);
     CHECK (w.picture.getSungText() == "Bb4, 25 cents sharp");
+    w.sing (71.4f, 72.0f, 0.5);
+    CHECK (w.picture.getSungText() == "C5, 60 cents flat");     // (the nearest note of the key: B isn't in it)
     w.draw();
 
     // After stopping, what was sung stays to be looked at.
     w.sing (0.0f, 0.0f, 10.0);
     const auto shown = w.picture.getNumMomentsShown();
-    CHECK (shown < 350);
+    CHECK (shown < 400);
     CHECK (w.picture.getSungText().isEmpty());
     w.sing (0.0f, 0.0f, 10.0);
     CHECK (w.picture.getNumMomentsShown() == shown);
 
     // Singing on, it moves again, up to the last six seconds.
-    w.sing (45.0f, 45.0f, 8.0);
+    w.sing (46.0f, 46.0f, 8.0);
     CHECK (w.picture.getNumMomentsShown() == 600);
-    CHECK (w.picture.getSungText() == "A2, in tune");
+    CHECK (w.picture.getSungText() == "Bb2, in tune");
     w.draw();
 
     // A speck (the last trace of a note) isn't singing.

@@ -598,10 +598,27 @@ bool setInsertPreset (Project& project, const juce::String& insertId, const juce
     return true;
 }
 
-bool hasRoomForEffects (const Project& project, const juce::String& channelId, int count)
+namespace
 {
+    /** A voice is tuned once: a chain's pitch correction is left out where there is one already
+        (which stays as it is). */
+    bool isLeftOut (const Project& project, const juce::String& channelId, const dsp::EffectType& type)
+    {
+        const auto inserts = mixer::insertsOf (project, channelId);
+        return type.goesFirst && std::any_of (inserts.begin(), inserts.end(), [&type] (const auto& other) { return isOfType (other, type); });
+    }
+}
+
+bool hasRoomForChain (const Project& project, const juce::String& channelId, const dsp::EffectChain& chain)
+{
+    const auto count = std::count_if (chain.steps.begin(), chain.steps.end(), [&] (const auto& step)
+    {
+        const auto* type = dsp::findEffectType (step.typeId);
+        return type != nullptr && ! isLeftOut (project, channelId, *type);
+    });
+
     return mixer::findChannel (project, channelId).isValid()
-        && (int) mixer::insertsOf (project, channelId).size() + count <= mixer::maxInsertsPerChannel;
+        && (int) mixer::insertsOf (project, channelId).size() + (int) count <= mixer::maxInsertsPerChannel;
 }
 
 juce::StringArray addEffectChain (Project& project, const juce::StringArray& channelIds, const juce::String& chainName)
@@ -618,7 +635,7 @@ juce::StringArray addEffectChain (Project& project, const juce::StringArray& cha
 
     for (const auto& channelId : channelIds)
     {
-        if (! hasRoomForEffects (project, channelId, (int) chain->steps.size()))
+        if (! hasRoomForChain (project, channelId, *chain))
             continue;
 
         // Remembered, so the whole chain can be removed at once.
@@ -632,9 +649,7 @@ juce::StringArray addEffectChain (Project& project, const juce::StringArray& cha
             if (index < 0)
                 continue;   // (the tests check every chain's effects and presets exist)
 
-            // A voice is tuned once: pitch correction that's there already stays as it is.
-            const auto inserts = mixer::insertsOf (project, channelId);
-            if (type->goesFirst && std::any_of (inserts.begin(), inserts.end(), [type] (const auto& other) { return isOfType (other, *type); }))
+            if (isLeftOut (project, channelId, *type))
                 continue;
 
             const auto id = addNewInsert (project, channelId, *type);

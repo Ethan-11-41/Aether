@@ -4,7 +4,7 @@ An honest list of what works. Updated at the end of every milestone.
 
 **Legend:** ✅ Working · 🟡 Partial · 🧪 Stub/placeholder · ⬜ Not started
 
-Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked and corrected)
+Current version: **0.19.0** (Milestone 18: pitch correction)
 
 ## Milestone 0: skeleton and build pipeline
 
@@ -15,7 +15,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Sample rate and buffer size choice, remembered between runs | ✅ | |
 | Latency display (buffer, input, output, round trip) | ✅ | Driver figures, plus the measured round trip (since 0.6.0). |
 | Going back to the last working setting when a device fails to open | ✅ | Added in 0.1.1. Since 0.9.0 only Aether's own explanation appears (JUCE's error pop-up was part of its standard panel). |
-| Microphones, headphones and sound cards that are unplugged and come back (0.18.1) | 🟡 | Aether carries on with what's left, goes back to them by itself, and ends (and keeps) a recording if its microphone goes. A sound card that hangs while recording is restarted, and the take kept. Tested with pretend devices that behave like Windows' real ones; checked by hand with a real one (see the M17 checklist). ASIO drivers don't say when a device comes back: choose it again in the Audio settings. |
+| Microphones, headphones and sound cards that are unplugged and come back (0.18.1) | 🟡 | Aether carries on with what's left, goes back to them by itself, and ends (and keeps) a recording if its microphone goes. A sound card that hangs while recording is restarted, and the take kept. Tested with pretend devices that behave like Windows' real ones; checked by hand with a real one (see the M18 checklist). ASIO drivers don't say when a device comes back: choose it again in the Audio settings. |
 | Exclusive Mode with a built-in microphone | 🟡 | Fails on the first test PC. Since 0.2.2 the message shows the exact Windows error, to find out why. Use "Windows Audio" meanwhile. |
 | Log file (Help > Open log folder) | ✅ | Added in 0.2.2. |
 | Aether's own beginner-friendly device settings panel | ✅ | Since 0.9.0 (M8). |
@@ -43,19 +43,19 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Open `.aether` files by double-clicking | ✅ | Registered by the installer. |
 | Selecting several tracks at once | ✅ | Added in 0.5.0 (Ctrl+click, Shift+click). |
 | Track mute/solo/volume/pan, record arm | ✅ | Added in 0.5.0 / 0.6.0. |
-| Timeline | 🧪 | Placeholder area with grid lines; real timeline in M2/M3. |
+| Timeline | ✅ | Since M2 and M3. |
 
 ## Milestone 2: time and transport
 
 | Feature | Status | Notes |
 |---|---|---|
-| Play / pause / stop / go to start, playhead position display | ✅ | Plays the metronome only: there are no clips yet (M3). |
+| Play / pause / stop / go to start, playhead position display | ✅ | |
 | Tempo (BPM) and tempo changes: jumps and gradual ramps | ✅ | Edited in the tempo lane or the transport's tempo field. |
 | Time signatures and signature changes | ✅ | Changes always start at the beginning of a bar. |
 | Loop region | ✅ | Sample-accurate. |
 | Metronome with accent, volume, count-in | ✅ | The count-in applies to playback and recording. |
-| Ruler, tempo and signature lanes, track lanes, zoom, scroll, follow playback | ✅ | Track lanes are empty until clips arrive in M3. |
-| Clicking positions snap to the nearest beat (hold Alt for exact) | ✅ | A choice of grid (1/8, 1/16, triplets...) comes with clips in M3. |
+| Ruler, tempo and signature lanes, track lanes, zoom, scroll, follow playback | ✅ | |
+| Clicking positions snap to the nearest beat (hold Alt for exact) | ✅ | Clips have a choice of grid (M3). |
 | Typing a position into the transport | ⬜ | Later. |
 | Undo/redo of tempo, signature and loop edits | ✅ | |
 | Mouse interaction in the timeline | 🟡 | Drawing and the underlying edits are tested automatically; mouse handling is checked by hand (see the M2 checklist). |
@@ -88,11 +88,11 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Buses, buses into buses, refusing loops | ✅ | |
 | Sends, before or after the fader | ✅ | The mixer shows up to three sends per track. |
 | Solo "in place" | ✅ | See the M4 checklist for how it behaves with buses. |
-| Effects slots | ✅ | Up to eight per channel since 0.14.0, with the ten effects of M13. |
+| Effects slots | ✅ | Up to eight per channel since 0.14.0, with the effects of M13 and M18. |
 | Selecting several tracks; group volume/pan moves by the same amount | ✅ | |
 | Smooth (click-free) volume, pan and mute changes | ✅ | |
-| Delay compensation | ⬜ | Moved to M19 (plug-in hosting). Aether's own effects add no delay, so there is nothing to compensate yet; it matters when plug-ins arrive. |
-| Mixer automation | ⬜ | M14. |
+| Delay compensation | ✅ | Since 0.19.0: effects that have to listen ahead (pitch correction, the limiter) don't make their track late. Plug-ins get the same in M19. |
+| Mixer automation | ✅ | Since 0.15.0 (M14). |
 | MIDI tracks' strips | ✅ | Their instrument plays through them (0.7.0). |
 | Mouse handling of the mixer | 🟡 | The settings, sound and group edits are tested automatically; the mouse itself is checked by hand (see the M4 checklist). |
 
@@ -120,7 +120,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 |---|---|---|
 | Starter synth with six presets and its own settings | ✅ | Kept for projects made before 0.11 (the Synth replaces it for new tracks). |
 | MIDI keyboards over USB, switched on automatically (also when plugged in later) | ✅ | Bluetooth MIDI isn't supported yet (Windows needs a different system for it): use USB. |
-| A keyboard that's turned off and on again, or unplugged, reconnects by itself (0.18.1) | 🟡 | Tested with pretend keyboards that behave like the real ones; with a real one it's checked by hand (see the M17 checklist). If one ever stays silent, untick it and tick it again in the Audio settings. |
+| A keyboard that's turned off and on again, or unplugged, reconnects by itself (0.18.1) | 🟡 | Tested with pretend keyboards that behave like the real ones; with a real one it's checked by hand (see the M18 checklist). If one ever stays silent, untick it and tick it again in the Audio settings. |
 | Playing through the selected / armed / "play through" MIDI track | ✅ | |
 | Sustain pedal and pitch bend | ✅ | The mod wheel works in the Synth (0.11.0). Other controllers (expression) are ignored for now. |
 | On-screen keyboard, computer-keyboard playing | ✅ | |
@@ -168,7 +168,7 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Hearing notes while editing; clicking the keys | ✅ | Plays on the clip's track only, never recorded. |
 | Velocity lane | ✅ | |
 | Quantize (strength, swing, note ends), humanize | ✅ | Quantize uses the piano roll's snap grid (1/16 if snapping is off). Groove templates are M24. |
-| Scale highlighting (key and scale, saved with the project) | ✅ | Marks on the keys and tinted rows since 0.10.1. Shows only; "snap notes to the scale" could come later if wanted. |
+| Scale highlighting (key and scale, saved with the project) | ✅ | Marks on the keys and tinted rows since 0.10.1. Since 0.19.0 the key menu can find the song's key, and pitch correction follows it. "Snap notes to the scale" could come later if wanted. |
 | Copy / paste / duplicate notes, transpose, nudge | ✅ | Notes copied in one clip can be pasted into another (within Aether). |
 | Editing several clips at once, drum view, MIDI controllers (mod wheel, sustain) in the piano roll | ⬜ | Drums: M11 (step sequencer). Controllers and automation: M14. |
 | Double-click an empty MIDI lane to make a clip | ✅ | One bar long, at that bar. |
@@ -217,17 +217,17 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 
 | Feature | Status | Notes |
 |---|---|---|
-| EQ, compressor, limiter, gate, de-esser, saturation, filter, chorus, delay, reverb | ✅ | On tracks, buses and the master, up to eight per channel. Aether's own code. |
+| EQ, compressor, limiter, gate, de-esser, saturation, filter, chorus, delay, reverb | ✅ | On tracks, buses and the master, up to eight per channel. Aether's own code. (Pitch correction: see Milestone 18.) |
 | Each effect in its own window, with a picture of what it does | ✅ | The EQ's points can be dragged. The compressor, limiter, de-esser and gate show what they're doing as the song plays. |
-| 64 presets for vocals, instruments and the whole song | ✅ | Saving your own presets: ⬜ (with the sound library, M21). Meanwhile, settings you change are saved in the project. |
-| 16 ready-made chains (vocals, instruments, the whole song) | ✅ | One undo step each. |
+| 77 presets for vocals, instruments and the whole song | ✅ | Saving your own presets: ⬜ (with the sound library, M21). Meanwhile, settings you change are saved in the project. |
+| 18 ready-made chains (vocals, instruments, the whole song) | ✅ | One undo step each. |
 | New Reverb (pre-delay, low cut) and a low cut on the Delay | ✅ | Old projects keep their reverb settings, but the reverb sounds a little different (fuller). |
 | Gradual soft-to-loud on the recorded instruments | ✅ | From M12 testing. |
-| The limiter's 1.5 ms look-ahead delays its channel slightly | 🟡 | On the master it doesn't matter. On a single track it's 1.5 ms late against the others until delay compensation arrives (M19). |
+| The limiter's 1.5 ms look-ahead | ✅ | Since 0.19.0 a track with a limiter stays in time with the others. |
 | A frequency analyser (spectrum) behind the EQ's curve | ⬜ | Not planned yet; tell me if you'd use it. |
 | Sidechain (e.g. the bass ducking under the kick) | ⬜ | M24. |
 | Loudness (LUFS) meter for the master | ⬜ | Not planned yet. |
-| Changing effect settings over time | ⬜ | Automation, M14. |
+| Changing effect settings over time | ✅ | Automation, since 0.15.0 (M14). |
 
 ## Milestone 14: automation
 
@@ -279,11 +279,25 @@ Current version: **0.18.1** (Milestone 17: stretching and audio timing, checked 
 | Time-stretching and pitch-shifting | ✅ | Signalsmith Stretch (MIT). Tested automatically: pitch kept when stretched, pitch shifted when transposed, every hit within 6 ms of where it should be, no click at a cut, the same result every time. Since 0.18.1 the first moment of every hit keeps its natural speed. It sounds best for modest changes (about 0.75 to 1.5 times the speed); much bigger changes smear drum hits a little. |
 | Audio clips that follow the tempo (stay in their bars) | ✅ | Clip menu. Recordings made with the metronome, loops with a tempo in their name, and sound effects follow it by themselves. Made in the background, about a second per minute of recording: a long recording is made again whole after a change to its warp markers (it plays the earlier result meanwhile). Trimming, cutting, moving and copying need nothing made again (0.18.1). Held in memory, like the recordings. |
 | Warp markers you can drag | ✅ | On clips that follow the tempo and don't loop. New ones go on the hit under the mouse (0.18.1). A looping clip follows the tempo through its own tempo only. |
-| Transposing audio clips | ✅ | Up to 2 octaves either way. Voices shifted a long way sound unnatural (no formant correction yet); pitch correction is M18. |
+| Transposing audio clips | ✅ | Up to 2 octaves either way. A voice shifted a long way sounds unnatural; the pitch correction's Transpose keeps its character (M18). |
 | Finding the beat of a recording; Fix timing (steady or follow) for recordings | ✅ | Hits found automatically. In 0.18.1 tested on 64 made-up takes in several styles, with noise, ghost notes and drifting tempo: 96% of beats and 97% of bar starts right. Not yet tested on many real recordings. Works best on clear hits (drums, guitar, piano); slow pads and vocals have few clear hits, so the beat may not be found. |
 | Quantize recordings | ✅ | The clearest hit for each grid line moves towards it; ghost notes between keep their place (0.18.1). Together with selected MIDI clips, in one undo step. |
 | Exporting stretched clips | ✅ | Each is stretched once for the mix and all the stems, on several cores; can be cancelled (0.18.1). |
 | The tempo of a loop without one in its name | 🟡 | Not guessed: type it (clip menu > Its own tempo), or use Fix timing. |
+
+## Milestone 18: pitch correction
+
+| Feature | Status | Notes |
+|---|---|---|
+| Pitch correction ("auto-tune") as an effect: key, scale, speed, humanize, amount | ✅ | From a gentle touch-up to the robotic sound. Follows one voice (or an instrument playing one note at a time) from 65 to 1400 Hz; use it on one voice, not on chords or a whole song (there it mostly does nothing, but pulls at a note now and then). Tested automatically and measured on real recordings (singers, speech, saxophone, cello, violin, flute...): at full speed, sung notes end up within a hundredth of a semitone, and the voice sounds as clear as before. How it sounds on **your** voice is in the M18 checklist. |
+| Its window: what was sung and where it went, drawn as the song plays; keys to allow or leave out notes | ✅ | |
+| Harmonies (a third, a fifth, a sixth, an octave), following the key | ✅ | One harmony per effect, mixed with the voice. |
+| A deeper or lighter voice (Character) | ✅ | Changes the voice's sound without its pitch. |
+| Finding the song's key, from its notes or its recordings | ✅ | In the effect's window, and in the piano roll's key menu. Major and minor keys. On made-up recordings it was right for about 85 to 90% (much less if badly sung); it says when it isn't sure, and offers the other key. |
+| Effects that listen ahead stay in time | ✅ | Pitch correction needs 18 ms, the limiter 1.5 ms: their tracks are played that much earlier. Buses, sends, loops, automation and exports too. |
+| Hearing yourself through pitch correction while you sing | 🟡 | With monitoring on, you hear yourself 18 ms late, on top of the sound card's own delay (it can't listen ahead to what you haven't sung yet). The recording itself isn't affected. The window says so. |
+| Editing a recorded vocal note by note | ⬜ | Later. For now: Humanize, Amount, automation of any setting, or leaving notes out. |
+| A damaged recording can't silence or crash an effect | ✅ | Broken samples ("not a number") are played as silence. |
 
 ## Everything else
 

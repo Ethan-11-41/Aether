@@ -460,6 +460,15 @@ TEST_CASE ("Pitch correction goes first, its presets keep the key, and its notes
     CHECK (mixer::insertsOf (project, other)[0][ids::type].toString() == "pitch");
     CHECK (mixer::insertsOf (project, other)[1][ids::type].toString() == "gate");
 
+    // ... and doesn't ask for room for what it leaves out.
+    const auto nearlyFull = edit::addTrack (project, TrackKind::audio).getId();
+    for (const auto* type : { "pitch", "gate", "filter", "chorus" })
+        edit::addInsert (project, nearlyFull, type);
+    CHECK (edit::hasRoomForChain (project, nearlyFull, *chain));
+    CHECK (edit::addEffectChain (project, { nearlyFull }, chain->name).size() == 4);
+    CHECK_FALSE (edit::hasRoomForChain (project, nearlyFull, *chain));
+    CHECK (edit::addEffectChain (project, { nearlyFull }, chain->name).isEmpty());
+
     // Every setting can be automated, except the notes set by hand.
     const auto choices = automation::choicesFor (project, track);
     const auto has = [&] (const juce::String& setting)

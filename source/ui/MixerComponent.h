@@ -95,6 +95,10 @@ public:
     ToggleBox& getMuteButton() noexcept   { return mute; }
     ToggleBox& getSoloButton() noexcept   { return solo; }
 
+    /** Adds an effect to these channels (this one, or all the selected ones), and opens the one on
+        this strip. */
+    void addEffect (const juce::String& typeId, const juce::StringArray& channels);
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;

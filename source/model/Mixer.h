@@ -5,6 +5,8 @@
 
 #include "Project.h"
 
+namespace aether::dsp { struct EffectChain; }
+
 /** The mixer's part of the project: each track's volume, pan, mute, solo, output, sends and
     effects (inserts), plus the master channel.
 
@@ -123,8 +125,8 @@ bool setInsertPreset (Project& project, const juce::String& insertId, const juce
     new effects' ids (channel by channel, in the chain's order). */
 juce::StringArray addEffectChain (Project& project, const juce::StringArray& channelIds, const juce::String& chainName);
 
-/** True if a channel has room for this many more effects. */
-bool hasRoomForEffects (const Project& project, const juce::String& channelId, int count);
+/** True if a channel has room for all the effects this chain would add to it. */
+bool hasRoomForChain (const Project& project, const juce::String& channelId, const dsp::EffectChain& chain);
 bool moveInsert (Project& project, const juce::String& insertId, int newIndex);
 bool setInsertBypassed (Project& project, const juce::String& insertId, bool bypassed);
 bool setInsertParameter (Project& project, const juce::String& insertId, const juce::Identifier& parameterId,

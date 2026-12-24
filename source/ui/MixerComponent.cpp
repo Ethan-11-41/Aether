@@ -443,6 +443,20 @@ void MixerComponent::Strip::showInsertMenu (const juce::String& insertId)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
 }
 
+void MixerComponent::Strip::addEffect (const juce::String& typeId, const juce::StringArray& channels)
+{
+    const auto added = edit::addInsertToChannels (owner.project, channels, typeId);
+    const auto inserts = mixer::insertsOf (owner.project, channelId);
+
+    // (Pitch correction goes first, the others last. All have the same settings to start with.)
+    for (size_t i = 0; i < inserts.size(); ++i)
+        if (const auto insertId = inserts[i][ids::id].toString(); added.contains (insertId))
+        {
+            owner.openEffect (insertId, localAreaToGlobal (insertArea ((int) i)));
+            return;
+        }
+}
+
 void MixerComponent::Strip::showAddEffectMenu()
 {
     auto& proj = owner.project;
@@ -462,22 +476,12 @@ void MixerComponent::Strip::showAddEffectMenu()
             continue;
 
         const auto typeId = type.id;
-        menu.addItem (type.name, whileStripExists (this, [this, &proj, typeId, channels]
-        {
-            const auto added = edit::addInsertToChannels (proj, channels, typeId);
-            const auto inserts = mixer::insertsOf (proj, channelId);
-            const auto index = (int) inserts.size() - 1;
-
-            // Opens this strip's new effect (the others have the same settings to start with).
-            if (! added.isEmpty() && index >= 0 && added.contains (inserts[(size_t) index][ids::id].toString()))
-                owner.openEffect (inserts[(size_t) index][ids::id].toString(), localAreaToGlobal (insertArea (index)));
-        }));
+        menu.addItem (type.name, whileStripExists (this, [this, typeId, channels] { addEffect (typeId, channels); }));
     }
 
     // Ready-made chains, by what they're for (the whole-song ones first on the master).
     menu.addSeparator();
     menu.addSectionHeader ("Ready-made chains (several effects)");
-    const auto freeSlots = mixer::maxInsertsPerChannel - (int) mixer::insertsOf (proj, channelId).size();
 
     auto addCategory = [&] (const juce::String& category, const juce::String& title)
     {
@@ -493,7 +497,7 @@ void MixerComponent::Strip::showAddEffectMenu()
                 if (const auto* type = dsp::findEffectType (step.typeId))
                     names.add (type->name);
 
-            const auto fits = (int) chain.steps.size() <= freeSlots;
+            const auto fits = edit::hasRoomForChain (proj, channelId, chain);
             const auto chainName = chain.name;
             sub.addItem (chain.name + "   (" + names.joinIntoString (", ") + ")" + (fits ? juce::String() : juce::String ("  - not enough room")),
                          fits, false, whileStripExists (this, [&proj, chainName, channels] { edit::addEffectChain (proj, channels, chainName); }));

@@ -254,7 +254,7 @@ juce::String PitchPicture::getSungText() const
         sum += shown[i].sung;
 
     const auto note = sum / (double) count - value (pc::tuning) / 100.0;
-    const auto nearest = juce::roundToInt (note);
+    const auto nearest = pc::nearestNote (allowedNotes(), note);
     const auto cents = juce::roundToInt ((note - nearest) * 100.0);
     return midi::noteName (nearest, usesFlats())
          + (std::abs (cents) < 5 ? juce::String (", in tune") : ", " + juce::String (std::abs (cents)) + " cents " + (cents < 0 ? "flat" : "sharp"));
@@ -266,6 +266,7 @@ void PitchPicture::resized()
     auto area = getLocalBounds().toFloat().reduced (8.0f);
     panelArea = area.removeFromLeft (panelWidth);
     area.removeFromLeft (10.0f);
+    captionArea = area.removeFromTop (24.0f);
     graphArea = area;
 
     auto panel = panelArea;
@@ -314,7 +315,7 @@ void PitchPicture::mouseMove (const juce::MouseEvent& e)
     setMouseCursor (note >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     setTooltip (note >= 0 ? (((allowedNotes() >> note) & 1) != 0 ? "The voice can be moved to this note. Click to leave it out."
                                                                  : "The voice is never moved to this note. Click to allow it.")
-                          : graphArea.contains (e.position)
+                          : graphArea.getUnion (captionArea).contains (e.position)
                                 ? "The last seconds: what was sung, and where it was moved to. The brighter rows are the notes it's allowed to use."
                                 : "");
 
@@ -354,6 +355,7 @@ void PitchPicture::paint (juce::Graphics& g)
 
     drawKeys (g);
     drawLines (g);
+    drawCaption (g);
 }
 
 void PitchPicture::drawKeys (juce::Graphics& g) const
@@ -363,6 +365,10 @@ void PitchPicture::drawKeys (juce::Graphics& g) const
     const auto flats = usesFlats();
     const auto off = (bool) insert()[ids::bypass];
     const auto lit = off ? theme.textDim : theme.accent;
+
+    // (A white key's outline isn't drawn above the black keys beside it.)
+    juce::Graphics::ScopedSaveState clip (g);
+    g.reduceClipRegion (keysArea.expanded (2.0f).withTop (keysArea.getY()).toNearestInt());
 
     for (const auto black : { false, true })
         for (int note = 0; note < 12; ++note)
@@ -451,44 +457,6 @@ void PitchPicture::drawLines (juce::Graphics& g) const
     draw (&dsp::PitchMoment::sung, theme.warning.withAlpha (0.9f), 1.6f);
     draw (&dsp::PitchMoment::corrected, theme.accent.brighter (0.2f), 2.4f);
 
-    // What the lines are.
-    auto legend = graphArea.reduced (6.0f, 4.0f).removeFromTop (19.0f);
-    const auto box = [&] (juce::Rectangle<float> area)
-    {
-        g.setColour (theme.meterBackground.withAlpha (0.85f));
-        g.fillRoundedRectangle (area, 4.0f);
-    };
-
-    if ((bool) insert()[ids::bypass])
-    {
-        g.setFont (juce::FontOptions (13.0f));
-        box (legend.removeFromRight (std::min (legend.getWidth(), 300.0f)));
-        g.setColour (theme.warning);
-        g.drawText ("Switched off: you hear the voice as it was sung", graphArea.reduced (12.0f, 4.0f).removeFromTop (19.0f), juce::Justification::centredRight);
-    }
-    else
-    {
-        g.setFont (juce::FontOptions (11.5f));
-        const std::pair<juce::String, juce::Colour> entries[] { { "what was sung", theme.warning }, { "where it's moved to", theme.accent.brighter (0.2f) } };
-        constexpr auto lineWidth = 18.0f, gap = 8.0f;
-        auto width = gap;
-        for (const auto& [name, colour] : entries)
-            width += lineWidth + 6.0f + juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + gap;
-
-        auto area = legend.removeFromRight (width);
-        box (area);
-        area.removeFromLeft (gap);
-
-        for (const auto& [name, colour] : entries)
-        {
-            g.setColour (colour);
-            g.fillRect (area.removeFromLeft (lineWidth).withSizeKeepingCentre (lineWidth - 2.0f, 2.5f));
-            area.removeFromLeft (6.0f);
-            g.setColour (theme.text);
-            g.drawText (name, area.removeFromLeft (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + gap), juce::Justification::centredLeft);
-        }
-    }
-
     if (shown.empty())
     {
         g.setColour (theme.textDim);
@@ -496,14 +464,37 @@ void PitchPicture::drawLines (juce::Graphics& g) const
         g.drawFittedText ("Play the song: the voice is drawn here as it's sung, and where it's moved to.\nIt follows one voice at a time, not chords.",
                           lines.reduced (20.0f, 30.0f).toNearestInt(), juce::Justification::centred, 3);
     }
-    else if (const auto sung = getSungText(); sung.isNotEmpty())
+}
+
+void PitchPicture::drawCaption (juce::Graphics& g) const
+{
+    auto area = captionArea.withHeight (20.0f);
+    g.setFont (juce::FontOptions (13.0f));
+
+    if ((bool) insert()[ids::bypass])
     {
-        const auto text = graphArea.reduced (6.0f, 4.0f).removeFromBottom (21.0f).removeFromRight (142.0f);
-        box (text);
-        g.setColour (theme.text);
-        g.setFont (juce::FontOptions (13.0f));
-        g.drawText (sung, text.reduced (6.0f, 0.0f), juce::Justification::centredRight);
+        g.setColour (theme.warning);
+        g.drawText ("Switched off: you hear the voice as it was sung", area, juce::Justification::centredRight);
+        return;
     }
+
+    // What the lines are, from the right...
+    g.setFont (juce::FontOptions (12.0f));
+
+    for (const auto& [name, colour] : { std::pair<juce::String, juce::Colour> { "moved to", theme.accent.brighter (0.2f) }, { "sung", theme.warning } })
+    {
+        g.setColour (theme.textDim);
+        g.drawText (name, area.removeFromRight (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), name) + 2.0f), juce::Justification::centredRight);
+        area.removeFromRight (6.0f);
+        g.setColour (colour);
+        g.fillRect (area.removeFromRight (16.0f).withSizeKeepingCentre (16.0f, 2.5f));
+        area.removeFromRight (14.0f);
+    }
+
+    // ... and what's sung now.
+    g.setColour (theme.text);
+    g.setFont (juce::FontOptions (13.0f));
+    g.drawText (getSungText(), area, juce::Justification::centredLeft);
 }
 
 } // namespace aether::ui

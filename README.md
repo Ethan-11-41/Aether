@@ -9,7 +9,7 @@ A free, open-source digital audio workstation (DAW) for Windows: record, arrange
 music, in the spirit of GarageBand, FL Studio, LMMS and Reaper. Beginner-friendly on the surface,
 with deep customisation underneath.
 
-> **Status: early development (Milestone 17 of 32; Phase 1, the core, is complete).** Aether
+> **Status: early development (Milestone 18 of 32; Phase 1, the core, is complete).** Aether
 > can create, save and open projects with full undo/redo, autosave and crash recovery; play with
 > tempo changes, time signatures, looping and a metronome; record audio (with latency
 > compensation, punch in/out and loop takes) and MIDI from a keyboard (or the on-screen one)
@@ -19,15 +19,16 @@ with deep customisation underneath.
 > recordings or SFZ instruments in a sampler, with 808 slides; write
 > and edit notes in a piano roll (with quantize, swing, humanize and scale highlighting);
 > import, arrange, copy and paste audio and MIDI clips on a snap grid; import MIDI files; mix
-> with volume, pan, mute, solo, buses, sends and ten effects (EQ, compressor, limiter, gate,
-> de-esser, saturation, filter, chorus, delay, reverb), each in its own window with a live
-> picture, presets and ready-made chains for vocals, instruments and the whole song; automate
+> with volume, pan, mute, solo, buses, sends and eleven effects (pitch correction, EQ, compressor,
+> limiter, gate, de-esser, saturation, filter, chorus, delay, reverb), each in its own window with a
+> live picture, presets and ready-made chains for vocals, instruments and the whole song; find the
+> song's key, and tune a voice to it, from gently to the robotic "auto-tune" sound; automate
 > any of it (draw lanes under the tracks, or record your knob moves); find the tempo of MIDI you
 > played without the metronome, then make it steady or make the song's tempo follow it, and
 > quantize whole clips; add risers, impacts and other sound effects made to the song's tempo, and
 > cinematic drums; stretch recordings and loops to the song's tempo, fix and quantize their
-> timing, and change their pitch; and export the mix and stems to WAV, FLAC or MP3. Next (M18):
-> pitch correction. See
+> timing, and change their pitch; and export the mix and stems to WAV, FLAC or MP3. Next (M19):
+> VST3 plug-ins. See
 > [docs/STATUS.md](docs/STATUS.md) for exactly what works, and
 > [docs/ROADMAP.md](docs/ROADMAP.md) for what's coming.
 
@@ -202,7 +203,7 @@ xvfb-run -a build/linux-debug/source/AetherApp_artefacts/Debug/Aether --screensh
 | `source/io/` | Saving and loading, the file format, autosave, crash recovery, recent projects |
 | `source/devices/` | Sound card setup and latency |
 | `source/engine/` | The audio engine (everything that runs on the audio thread), including the mixer |
-| `source/dsp/` | Built-in effects (EQ, compressor, limiter, gate, de-esser, saturation, filter, chorus, delay, reverb, their presets and chains) and instruments (the Synth, the drum kit and its sounds, the sampler, and the starter synth from 0.7) |
+| `source/dsp/` | Built-in effects (pitch correction, EQ, compressor, limiter, gate, de-esser, saturation, filter, chorus, delay, reverb, their presets and chains) and instruments (the Synth, the drum kit and its sounds, the sampler, and the starter synth from 0.7) |
 | `tools/sounds/` | The builder of the recorded instrument pack |
 | `source/engine/rt/` | Real-time tools: lock-free queues, audio-thread annotations |
 | `source/ui/` | Interface pieces: timeline, track list, mixer, meters, look and feel |

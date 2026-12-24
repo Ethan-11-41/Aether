@@ -308,6 +308,25 @@ Older versions of Aether keep these but play the clips at their own speed and pi
 A looping audio clip's `contentLength` may now go up to 60 ms past the end of its file (silent),
 so a loop whose file is a moment short repeats in whole beats.
 
+### Added in Aether 0.19.0 (still format version 1)
+
+An `Insert`'s `type` can be `"pitch"`: pitch correction (see `source/dsp/PitchCorrection.cpp`). As
+for the other effects, a setting that isn't there takes its default.
+
+| Setting | Meaning |
+|---|---|
+| `key` | 0 (default): the song's key (`songKey`); 1 = C, 2 = C#, ... 12 = B. |
+| `scale` | 0 (default): the song's scale (`scale`); 1 every note, 2 major, 3 minor, 4 harmonic minor, 5 Dorian, 6 Mixolydian, 7 major pentatonic, 8 minor pentatonic, 9 blues, 10 the notes in `notes`. |
+| `notes` | The notes the voice may be moved to when `scale` is 10, added up: C = 1, C# = 2, D = 4, ... B = 2048 (4095: all). |
+| `speed`, `humanize`, `amount`, `mix` | Percent (defaults 60, 30, 100, 100). |
+| `transpose` | Semitones, -12 to 12, moved to the nearest allowed note. |
+| `character` | -100 (deeper) to 100 (lighter); 0 leaves the voice's own sound. |
+| `tuning` | Cents, -50 to 50: how far the song is from A = 440 Hz. |
+
+The project's `songKey` and `scale` (0.10.0), which only coloured the piano roll until now, are the
+key and scale that pitch correction follows. Older versions of Aether keep a `"pitch"` effect in
+the file, and leave it out of the sound.
+
 ## Rules for changing the format
 
 1. Never rename or reuse a node type or property name (see `source/model/Ids.h`).

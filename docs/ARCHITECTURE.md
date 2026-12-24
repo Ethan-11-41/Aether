@@ -293,8 +293,8 @@ Separate process:   plug-in scanner
   samples (a larger device block is split), so all mixer buffers are allocated in advance.
 - Each channel: effects → mute → pre-fader sends → volume and pan → post-fader sends → meter →
   output. Solo is worked out when the snapshot is built, as a gain on each connection.
-- Plug-in delay compensation (from M19) will delay the shorter signal paths so everything stays
-  in time. Aether's own effects add no delay, except the limiter's 1.5 ms look-ahead.
+- Effects that listen ahead (pitch correction, the limiter) don't make their channel late: see
+  "Staying in time" below.
 - Automation lanes are turned into points in samples when the snapshot is built
   (`AutomationPlayback`, values stored as heights on the lane 0..1 so the engine and the drawing
   interpolate the same way). Recording automation (`AutomationRecorder`) happens on the UI
@@ -309,7 +309,77 @@ Separate process:   plug-in scanner
   `compressor::outputDb`, `reverb::decaySeconds`...), so the picture is what you hear.
 - An effect's settings are properties of its `Insert` node named after its parameters. The names
   `id`, `type`, `bypass`, `preset` and `name` are the node's own, so no setting may use them (a
-  test checks this).
+  test checks this). A setting can be `hidden` (it has no knob and can't be automated: the window's
+  picture sets it) or `keptByPresets` (it belongs to the song, like pitch correction's key).
+- Broken samples (0.19.0, `dsp/BrokenSamples.h`): a file or an effect can produce "not a number" or
+  an endless value, and one of those is enough to silence an effect with a memory for good, or to
+  crash one that works out a position from the sound. They're replaced by silence when a file is
+  loaded, before every effect, and before the sound card, so no effect has to check for them.
+
+### Staying in time (M18)
+Some effects have to hear what comes next: pitch correction 18 ms (enough for the period of a low
+voice), the limiter 1.5 ms. Everything comes out of them that much later
+(`dsp::Effect::getLatencySamples`), and the engine makes up for it, so that every track is heard at
+its own time whatever it goes through:
+
+- `keepInTime` (`engine/TimelineSync`) gives every channel its `lead` when the snapshot is built:
+  how much later what goes into it is heard, through its own effects and those of all it plays into
+  (buses, sends, the master). The song is **played that far ahead**: a track with a lead of 864
+  samples plays its clips and notes 864 samples before the playhead gets to them, across loop jumps
+  too (`AudioEngine::Way`). Its automation is read for the moment of the song that passes through
+  each effect.
+- When playback starts or jumps, the playhead waits for `longestLead`, so the first sound is whole
+  (18 ms with a pitch correction somewhere; a count-in is time enough). The exporter leaves that
+  first moment out of the file.
+- A channel can play into two things with different leads (the master, and a bus with a limiter).
+  What gets there sooner is held back by a `SteadyDelay`. So is an effect's dry sound: switching
+  the effect off, or its fade when it's added, doesn't move the track.
+- **What's live can't be played ahead**: a microphone that's monitored, a MIDI keyboard and
+  previewed notes only pass through the effects on their way, and are late by those alone. The
+  metronome is mixed in last, at the playhead.
+- An effect added, removed or moved while the song plays changes leads. A clip then crossfades to
+  its new place, notes it would have skipped are played a moment late, and none is played twice.
+- `tests/unit/StayingInTimeTests.cpp` compares songs with and without such effects, sample by
+  sample, on every route. Plug-ins (M19) will report their delay in the same way.
+
+### Pitch correction (M18)
+- `dsp/PitchTracker` hears the pitch of one voice: every 2.7 ms the sound, slowed to about 12 kHz,
+  is compared with itself a little later (normalised cross-correlation, 65 to 1400 Hz). Each moment
+  has several possible periods (twice the real one fits as well); the smoothest path through them
+  is taken, with "no clear pitch" always one of the answers. Its answers don't depend on the size of
+  the blocks.
+- `dsp/PitchCorrection` moves the voice without changing its speed or its vowels, by
+  pitch-synchronous overlap-add: the sound is cut at the voice's own periods (measured exactly,
+  between samples) and put together again with the periods closer together or further apart. Each
+  piece stays as it was sung, so the formants, which make a voice sound like that singer, stay where
+  they are. "Character" reads the pieces faster or slower, which moves only the formants. Without a
+  pitch (breaths, "s", silence, most chords) the sound passes through as it is.
+- Which note: the nearest one allowed, but it only changes when the voice has really gone there (the
+  slower the Speed, the more patient, so a wide vibrato isn't chopped up). Speed sets how long the
+  way there takes, Humanize makes it slower the longer a note is held, Amount how far it goes.
+  Transpose moves by the scale's notes: a third above is 3 or 4 semitones, whichever is in the key.
+- The notes allowed come from the song's key and scale (`songKey`, `scale`, passed on in
+  `EffectContext`), the effect's own, or twelve bits set by hand on the window's keys.
+- The window (`ui/PitchPicture`) draws what was sung and where it went, 100 times a second, from a
+  ring of atomics the effect writes (`Effect::getPitchMoments`).
+- The effect knows one voice at a time; editing a recorded vocal note by note comes later (it can
+  use the same tracker, with the whole recording to look at).
+
+### The song's key (M18)
+- `model/SongKey` finds it: how long each pitch is heard is compared with how often each note is used
+  in the 24 major and minor keys (the profiles of Albrecht and Shanahan, 2013). Pitches are kept in
+  tenths of a semitone, so a recording that is out of tune as a whole (up to a quarter tone either
+  way) still fits. It's "sure" only if the best key is clearly ahead of the best one with other
+  notes; if not, the window offers that one too.
+- MIDI notes are enough if there are plenty (about six bars, five different notes). If not,
+  `engine/KeySearch` listens to the recordings on a background thread (at most four minutes, ten
+  seconds here and there): `dsp/NotesHeard` follows a single voice with the `PitchTracker`, and
+  takes the clearest tones of the spectrum where several notes sound at once. Drum tracks, muted
+  tracks and Aether's own sound effects are left out.
+- Measured on 384 made-up recordings, it found the right notes for 89% of single voices (each note
+  sung about a quarter of a semitone off), 85% with several notes at once, 84% with drums in the
+  recording and out of tune as a whole, and 66% of badly sung ones. Where it said it was sure:
+  96, 92, 89 and 78%.
 
 ### Plug-ins
 - VST3 through JUCE (CLAP through our own host code, Phase 3).

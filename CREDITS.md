@@ -20,7 +20,7 @@ redistribute under the licence shown. "Shipped" means it is part of the installe
 | [Ogg / Vorbis](https://xiph.org/vorbis/) (bundled with JUCE) | 1.3.6 / 1.3.7 | BSD-3-Clause | Ogg Vorbis audio files | Yes |
 | [Opus](https://opus-codec.org) (bundled with JUCE) | 1.6.1 | BSD-3-Clause | Opus audio files | Yes |
 | [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) | 1.4.0 | MIT | Time-stretching and pitch-shifting (clips that follow the tempo, transposing) | Yes, built into Aether.exe |
-| [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | MIT | The FFT that Signalsmith Stretch uses, and finding the hits in recordings | Yes, built into Aether.exe |
+| [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear) | 0.6.4 | MIT | The FFT that Signalsmith Stretch uses, and finding the hits and the key of recordings | Yes, built into Aether.exe |
 | [Catch2](https://github.com/catchorg/Catch2) | 3.16.1 | BSL-1.0 | Automated tests | No (tests only) |
 | [Inno Setup](https://jrsoftware.org/isinfo.php) | 6 or 7 | Inno Setup licence | Building Setup.exe | No (build tool) |
 | [LAME](https://lame.sourceforge.io) | 3.100 | LGPL-2.0-or-later | MP3 export | Yes, as a separate library (libmp3lame.dll) |
@@ -31,8 +31,12 @@ The complete list of code bundled inside JUCE, with exact licences, is in JUCE's
 `JUCE.spdx.json` file (installed as `licenses/JUCE.spdx.json`). The licence texts of Signalsmith
 Stretch and Signalsmith Linear are installed in the `licenses` folder too.
 
-The temporary Reverb effect (Milestone 4) uses JUCE's `juce::Reverb`, which is based on the
-public-domain "Freeverb" by Jezar at Dreampoint. The temporary Delay is Aether's own code.
+The Synth's built-in reverb is JUCE's `juce::Reverb`, which is based on the public-domain "Freeverb"
+by Jezar at Dreampoint. The mixer's effects, pitch correction included, are Aether's own code.
+
+Finding a song's key uses how often each note appears in major and minor keys, as published in:
+Joshua Albrecht and Daniel Shanahan, "The Use of Large Corpora to Train a New Type of Key-Finding
+Algorithm", *Music Perception* 31 (1), 2013. (24 numbers from the paper; no code.)
 
 **About LAME:** Aether's MP3 export uses the LAME encoder, under the GNU Lesser General Public
 Licence (its text is installed as `licenses/LAME-LICENSE.txt`). It is built, unmodified, from the
