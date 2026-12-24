@@ -3,16 +3,20 @@
 // Audio files: sample-rate conversion, loading into memory, waveform peaks and importing.
 // The tests write their own small WAV files, so they need no sound files in the repository.
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "engine/AudioFileCache.h"
 #include "engine/Resampler.h"
 #include "io/AudioImport.h"
+#include "model/ClipEdits.h"
 #include "model/EditCommands.h"
+#include "model/MidiTiming.h"
 #include "model/TimelineEdits.h"
 #include "model/Warp.h"
 
@@ -361,4 +365,106 @@ TEST_CASE ("Reversing a looping clip keeps its loop in step; a loop-recorded one
         CHECK_THAT (played (2499 - at), WithinAbs (forwards[k], 1.0e-4));
 
     CHECK (clips::findClip (project, clipId).getNumTakes() == 1);
+}
+
+TEST_CASE ("Reversing a loop that goes on a moment past its file's end", "[audio][import]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    TempFolder temp;
+    const ProjectLocation location (temp.folder.getChildFile ("Song.aether"));
+    location.getAudioFolder().createDirectory();
+    writeWav (location.getAudioFolder().getChildFile ("Loop.wav"), 48000.0, 1, 1000, [] (int, int i) { return (float) (i + 1) / 1000.0f; });
+
+    Project project;
+    const auto track = edit::addTrack (project, TrackKind::audio).getId();
+    const auto clipId = edit::addAudioClip (project, track, { "Audio/Loop.wav", "Loop", 48000.0, 1000 }, 0);
+    auto state = clips::findClip (project, clipId).getState();
+    state.setProperty (ids::loop, true, nullptr);
+    state.setProperty (ids::contentLength, (juce::int64) 1040, nullptr);
+    state.setProperty (ids::phase, (juce::int64) 300, nullptr);
+    state.setProperty (ids::duration, (juce::int64) 2600, nullptr);
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    const auto played = [&]
+    {
+        const auto clip = clips::findClip (project, clipId);
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (resolveClipFile (location, clip.getFile())));
+        juce::AudioBuffer<float> file (1, 1000);
+        reader->read (&file, 0, 1000, 0, true, true);
+
+        std::vector<float> result;
+        for (int at = 0; at < 2600; ++at)
+        {
+            const auto source = clip.getOffset() + (clip.getPhase() + at) % clip.getContentLength();
+            result.push_back (source < 1000 ? file.getSample (0, (int) source) : 0.0f);
+        }
+        return result;
+    };
+
+    auto forwards = played();
+    REQUIRE (reverseClips (project, location, formats, { clipId }).isEmpty());
+    std::reverse (forwards.begin(), forwards.end());
+    const auto backwards = played();
+
+    auto worst = 0.0f;
+    for (size_t i = 0; i < forwards.size(); ++i)
+        worst = std::max (worst, std::abs (forwards[i] - backwards[i]));
+    CHECK (worst < 1.0e-4f);
+}
+
+TEST_CASE ("Reversing a clip keeps whether it follows the tempo, and what it remembers of its timing", "[audio][import][warp]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    TempFolder temp;
+    const ProjectLocation location (temp.folder.getChildFile ("Song.aether"));
+    location.getAudioFolder().createDirectory();
+    constexpr int length = 8 * 48000;
+    writeWav (location.getAudioFolder().getChildFile ("Take.wav"), 48000.0, 1, length, [] (int, int i) { return (float) i / (float) length; });
+
+    Project project;   // 120 BPM
+    const auto track = edit::addTrack (project, TrackKind::audio).getId();
+    const auto clipId = edit::addAudioClip (project, track, { "Audio/Take.wav", "Take", 48000.0, length }, 4 * ticksPerQuarter);
+    const auto clip = clips::findClip (project, clipId);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    SECTION ("warp markers on a clip that doesn't follow the tempo any more")
+    {
+        REQUIRE (edit::addWarpMarker (project, clipId, 48000));
+        REQUIRE (edit::setFollowTempo (project, { clipId }, false));
+        REQUIRE (reverseClips (project, location, formats, { clipId }).isEmpty());
+        CHECK_FALSE (warp::followsTempo (clip));
+        REQUIRE (warp::markersOf (clip).size() == 2);
+        CHECK (warp::markersOf (clip)[0].sample == length - 48000);
+    }
+
+    SECTION ("a timing fix")
+    {
+        // Played a little slower than the song, from 0.5 s into the clip; made steady, then its
+        // first second trimmed off.
+        std::vector<audioonsets::Hit> hitList;
+        for (int k = 0; k < 14; ++k)
+            hitList.push_back ({ 24000 + 25000 * k, k % 4 == 0 ? 1.0f : 0.7f, k % 4 == 0 ? 0.9f : 0.1f });
+        const miditiming::AudioHits hits = [&hitList] (const Clip&) { return hitList; };
+        REQUIRE (edit::makeTimingSteady (project, { clipId }, miditiming::findBeat (project, { clipId }, 0.0, hits), {}, hits));
+
+        const auto tempo = timeline::buildTempoMap (project);
+        REQUIRE (edit::trimClipStart (project, clipId, (Tick) std::llround (warp::ClipTiming (clip).tickAt (tempo, 48000.0 - (double) clip.getOffset()))));
+        REQUIRE (clip.getOffset() == Catch::Approx (48000.0).margin (2.0));
+        const auto start = clip.getStart(), end = clip.getEnd (tempo);
+
+        REQUIRE (reverseClips (project, location, formats, { clipId }).isEmpty());
+        CHECK (clip.getStart() == start);
+        CHECK (std::abs (clip.getEnd (tempo) - end) <= 1);
+        CHECK (miditiming::wasFixed (project, { clipId }, hits));
+
+        // Put back: the part that was left, backwards, over the time it was played in.
+        REQUIRE (edit::putBackAsPlayed (project, { clipId }, hits));
+        CHECK_FALSE (warp::followsTempo (clip));
+        CHECK (clip.getOffset() == 0);
+        CHECK (clip.getDuration() == Catch::Approx ((double) length - 48000.0).margin (2.0));
+        CHECK (clip.getStart() == Catch::Approx (6.0 * (double) ticksPerQuarter).margin (200.0));
+    }
 }

@@ -280,7 +280,48 @@ void TimingPanel::analyse (double hintBpm)
     analysedAt = project.getChangeCount();
     nearField.setValue (beat.found ? std::round (beat.bpm) : 100.0);
     picture->show (miditiming::playedNotes (project, clipIds, hits), beat);
+
+    // A recording without any hits may still be being read (just recorded or imported): look again
+    // in a moment.
+    bool missing = false;
+    hitsSeen = countHits (missing);
+
+    if (missing && waited < 10)
+        startTimer (500);
+    else
+        stopTimer();
+
     refresh();
+}
+
+size_t TimingPanel::countHits (bool& missing) const
+{
+    size_t count = 0;
+
+    for (const auto& id : clipIds)
+        if (const auto clip = clips::findClip (project, id); hits && clip.isValid() && ! clip.isMidi())
+        {
+            const auto found = hits (clip).size();
+            missing = missing || found == 0;
+            count += found;
+        }
+
+    return count;
+}
+
+void TimingPanel::timerCallback()
+{
+    bool missing = false;
+
+    if (countHits (missing) != hitsSeen)
+    {
+        analyse (hint);
+    }
+    else if (++waited >= 10)
+    {
+        stopTimer();
+        refresh();
+    }
 }
 
 void TimingPanel::findBeatNear (double bpm)
@@ -334,6 +375,9 @@ juce::String TimingPanel::getSummary() const
 {
     if (clipIds.isEmpty())
         return "These clips can't be changed here: choose MIDI clips that aren't repeating patterns, or recordings that don't loop.";
+
+    if (! beat.found && isTimerRunning())
+        return "Reading the recording...";
 
     if (! beat.found)
         return "There are too few notes (or hits, in a recording) to find a beat: it needs at least 6, over 2 seconds or more.";
@@ -403,7 +447,9 @@ void TimingPanel::refresh()
 
     playedTempoChoice.setButtonText (found ? bpmText (beat.bpm) + ", the tempo you played (the song's tempo becomes it)"
                                            : juce::String ("The tempo you played"));
-    songTempoChoice.setButtonText (bpmText (songTempo) + ", the song's tempo");
+    songTempoChoice.setButtonText (bpmText (songTempo) + (miditiming::songTempoIsFromBefore (project, clipIds)
+                                                              ? ", the song's tempo before it was changed to fix the timing"
+                                                              : ", the song's tempo"));
 
     if (found)
         barStartLabel.setText ("Bar 1 starts on the " + ordinal (beat.downbeat + 1) + " beat", juce::dontSendNotification);

@@ -72,8 +72,9 @@ namespace edit
     /** Cuts a clip in two at `position`. Returns the id of the new right-hand clip. */
     juce::String splitClip (Project& project, const juce::String& clipId, Tick position, bool newUndoStep = true);
 
-    /** Copies clips and places the copies just after them (keeping their spacing). Returns the
-        new ids, in the same order. */
+    /** Copies clips and places the copies just after them (keeping their spacing), on the beat if
+        that's nearly where they end (e.g. a loop's file with a moment of silence at its end).
+        Returns the new ids, in the same order. */
     juce::StringArray duplicateClips (Project& project, const juce::StringArray& clipIds);
 
     /** Deletes clips in one undo step (named `undoName`, or "Delete clip(s)"). */
@@ -91,9 +92,15 @@ namespace edit
                        bool newUndoStep = true);
     bool setClipFadeCurve (Project& project, const juce::String& clipId, bool fadeIn, FadeCurve curve);
 
+    /** Shortens a clip's fades if they don't fit inside it any more (for edits that change its
+        length, inside their undo step). */
+    void limitClipFades (Project& project, const juce::String& clipId);
+
     /** Clip volume in dB (-60 to +18). */
     bool setClipGain (Project& project, const juce::String& clipId, double gainDb, bool newUndoStep = true);
 
+    /** Repeats what the clip shows, or stops repeating it. A recording that follows the song's
+        tempo repeats in whole beats, if that's nearly how long it is. */
     bool setClipLooping (Project& project, const juce::String& clipId, bool shouldLoop);
     bool renameClip (Project& project, const juce::String& clipId, const juce::String& newName);
 }

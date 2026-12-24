@@ -3,11 +3,14 @@
 // The timeline's clip commands (split, duplicate, delete, nudge, select, snap, file drops),
 // driven without opening a window.
 
+#include <optional>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "model/ClipEdits.h"
 #include "model/EditCommands.h"
 #include "model/MidiClips.h"
+#include "model/MidiTiming.h"
 #include "model/TimelineEdits.h"
 #include "model/Warp.h"
 #include "ui/TimelineComponent.h"
@@ -341,4 +344,157 @@ TEST_CASE ("On a clip that follows the tempo, double-clicking adds a warp marker
     CHECK (std::llround (timing.tickAt (timeline::buildTempoMap (f.project), 36000.0)) == 6 * q);
     CHECK (f.clip (f.clipA).getStart() == 4 * q);   // the clip itself didn't move
     CHECK (f.clip (f.clipA).getEnd (timeline::buildTempoMap (f.project)) == 8 * q + q / 2);
+}
+
+namespace
+{
+    /** Mouse events on the timeline's lanes. */
+    struct LaneMouse
+    {
+        explicit LaneMouse (ui::TimelineComponent& timeline)
+            : lanes (timeline.getComponentAt (500, ui::TimelineComponent::headerHeight + 10))
+        {
+            REQUIRE (lanes != nullptr);
+        }
+
+        juce::MouseEvent event (juce::Point<float> at, juce::Point<float> down, int modifiers = 0) const
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at,
+                                     juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | modifiers),
+                                     juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, lanes, lanes,
+                                     juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, at != down);
+        }
+
+        void drag (juce::Point<float> from, juce::Point<float> to, int modifiers = 0)
+        {
+            lanes->mouseDown (event (from, from, modifiers));
+            lanes->mouseDrag (event (to, from, modifiers));
+            lanes->mouseUp (event (to, from, modifiers));
+        }
+
+        void doubleClick (juce::Point<float> at, int modifiers = 0)   { lanes->mouseDoubleClick (event (at, at, modifiers)); }
+
+        juce::Component* lanes = nullptr;
+    };
+
+    /** The item of a menu (or its sub-menus) whose text starts with `text`. */
+    std::optional<juce::PopupMenu::Item> findItem (const juce::PopupMenu& menu, const juce::String& text)
+    {
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+            if (it.getItem().text.startsWith (text))
+                return it.getItem();
+
+        return std::nullopt;
+    }
+}
+
+TEST_CASE ("A new warp marker goes exactly on the hit under the mouse", "[ui][timeline][warp]")
+{
+    Fixture f;
+    f.timeline->setVisible (true);
+    REQUIRE (edit::setFollowTempo (f.project, { f.clipA }, true));
+    LaneMouse mouse (*f.timeline);
+
+    // Clip A starts at x 160; 40 pixels per beat (24000 samples). Hits 3 pixels after x 220, 5
+    // before it (closest wins), and a faint one right on it.
+    f.timeline->findHits = [] (const Clip&)
+    {
+        return std::vector<audioonsets::Hit> { { 33000, 0.9f, 0.2f }, { 36000, 0.05f, 0.2f }, { 37800, 0.8f, 0.2f }, { 60000, 0.9f, 0.2f } };
+    };
+
+    mouse.doubleClick ({ 220.0f, 40.0f });
+    REQUIRE (warp::markersOf (f.clip (f.clipA)).size() == 2);
+    CHECK (warp::markersOf (f.clip (f.clipA))[1].sample == 37800);
+
+    // With Alt, or with no hit near, exactly where the mouse is.
+    f.project.getUndoManager().undo();
+    mouse.doubleClick ({ 220.0f, 40.0f }, juce::ModifierKeys::altModifier);
+    CHECK (warp::markersOf (f.clip (f.clipA))[1].sample == 36000);
+
+    f.project.getUndoManager().undo();
+    mouse.doubleClick ({ 240.0f, 40.0f });
+    CHECK (warp::markersOf (f.clip (f.clipA))[1].sample == 48000);
+
+    // From the menu too, where it was clicked: not where the grid is.
+    f.project.getUndoManager().undo();
+    const auto item = findItem (f.timeline->createClipMenu (f.clipA, 6 * q + q / 4), "Add a warp marker here");
+    REQUIRE (item.has_value());
+    item->action();
+    CHECK (warp::markersOf (f.clip (f.clipA))[1].sample == 54000);
+}
+
+TEST_CASE ("Clicking an edge or a warp marker without dragging it changes nothing", "[ui][timeline][clips]")
+{
+    Fixture f;
+    f.timeline->setVisible (true);
+    REQUIRE (edit::setFollowTempo (f.project, { f.clipA }, true));
+    REQUIRE (edit::addWarpMarker (f.project, f.clipA, 30000));                                  // beat 5.25: x 210
+    REQUIRE (edit::trimClipEnd (f.project, f.clipA, 7 * q + q / 3));                            // off the grid: x 293.3
+    LaneMouse mouse (*f.timeline);
+    const auto before = f.project.getState().toXmlString();
+
+    // The mouse moves a pixel or two while clicking (snapping would pull either to a beat line).
+    mouse.drag ({ 210.0f, 22.0f }, { 212.0f, 22.0f });
+    mouse.drag ({ 292.0f, 45.0f }, { 290.0f, 45.0f });
+    CHECK (f.project.getState().toXmlString() == before);
+
+    // Really dragged, they move.
+    mouse.drag ({ 292.0f, 45.0f }, { 281.0f, 45.0f });
+    CHECK (f.clip (f.clipA).getEnd (timeline::buildTempoMap (f.project)) == 7 * q);
+}
+
+TEST_CASE ("A clip's menu fixes notes and recordings together, and puts a recording back", "[ui][timeline][timing]")
+{
+    Fixture f;
+    const auto keys = edit::addTrack (f.project, TrackKind::midi, -1, true, "Keys").getId();
+    const auto notes = edit::addMidiClip (f.project, keys, "Riff", 0, 4 * q, { { 60, 100, 0, q } });
+
+    juce::StringArray toFix, toQuantize;
+    f.timeline->onFixTiming = [&] (const juce::StringArray& ids) { toFix = ids; };
+    f.timeline->onQuantize = [&] (const juce::StringArray& ids) { toQuantize = ids; };
+
+    // The recording and the notes played with it, both selected: from either's menu.
+    f.timeline->selectClips ({ f.clipA, notes });
+    for (const auto& id : { f.clipA, notes })
+    {
+        INFO ("clip " << f.clip (id).getName());
+        toFix = toQuantize = {};
+        const auto menu = f.timeline->createClipMenu (id, 5 * q);
+        const auto fix = findItem (menu, "Fix timing");
+        REQUIRE (fix.has_value());
+        CHECK (fix->text.contains ("(the 2 selected clips)"));
+        fix->action();
+        CHECK (toFix.size() == 2);
+
+        const auto quantize = findItem (menu, "Quantize");
+        REQUIRE (quantize.has_value());
+        quantize->action();
+        CHECK (toQuantize.size() == 2);
+        CHECK_FALSE (findItem (menu, "Put the timing back").has_value());
+    }
+
+    // A clip that isn't one of the selected ones: only that one.
+    findItem (f.timeline->createClipMenu (f.clipB, 8 * q), "Fix timing")->action();
+    CHECK (toFix == juce::StringArray { f.clipB });
+
+    // A looping recording can't be fixed.
+    edit::setClipLooping (f.project, f.clipB, true);
+    CHECK_FALSE (findItem (f.timeline->createClipMenu (f.clipB, 8 * q), "Fix timing")->isEnabled);
+    CHECK_FALSE (findItem (f.timeline->createClipMenu (f.clipB, 8 * q), "Quantize")->isEnabled);
+
+    // A recording whose timing was fixed can be put back from its menu.
+    const auto take = edit::addAudioClip (f.project, f.trackA, { "Audio/take.wav", "Take", 48000.0, 16 * 25000 }, 0);
+    std::vector<audioonsets::Hit> hitList;
+    for (int k = 0; k < 16; ++k)
+        hitList.push_back ({ 25000 * k + 500, k % 4 == 0 ? 1.0f : 0.7f, k % 4 == 0 ? 0.9f : 0.1f });
+    const miditiming::AudioHits hits = [&hitList] (const Clip&) { return hitList; };
+    REQUIRE (edit::makeTimingSteady (f.project, { take }, miditiming::findBeat (f.project, { take }, 0.0, hits), {}, hits));
+    REQUIRE (warp::followsTempo (f.clip (take)));
+
+    f.timeline->selectClips ({ take });
+    const auto back = findItem (f.timeline->createClipMenu (take, q), "Put the timing back as I played it");
+    REQUIRE (back.has_value());
+    back->action();
+    CHECK_FALSE (warp::followsTempo (f.clip (take)));
+    CHECK (warp::markersOf (f.clip (take)).empty());
 }

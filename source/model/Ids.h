@@ -28,7 +28,7 @@ namespace aether::ids
     inline const juce::Identifier Insert         { "Insert" };
     inline const juce::Identifier Note           { "Note" };             // inside a MIDI Clip
     inline const juce::Identifier WarpMarker     { "WarpMarker" };       // inside an audio Clip that follows the tempo: a moment of the file pinned to a beat
-    inline const juce::Identifier PlayedTiming   { "PlayedTiming" };     // inside a MIDI Clip whose timing was fixed: how it was played
+    inline const juce::Identifier PlayedTiming   { "PlayedTiming" };     // inside a Clip whose timing was fixed: how it was played
     inline const juce::Identifier Instrument     { "Instrument" };       // inside a MIDI Track: what plays its notes
     inline const juce::Identifier Automation     { "Automation" };       // list of AutomationLane, inside a Track
     inline const juce::Identifier AutomationLane { "AutomationLane" };   // list of AutomationPoint
@@ -47,6 +47,7 @@ namespace aether::ids
     inline const juce::Identifier tempoBefore { "tempoBefore" };  // PlayedTiming: the song's tempo before the fix ("tick:bpm:curve ...")
     inline const juce::Identifier tempoAfter  { "tempoAfter" };   // PlayedTiming: the song's tempo the fix left
     inline const juce::Identifier fixedStart  { "fixedStart" };   // PlayedTiming (audio): where the fix put the clip (moved since: ignored)
+    inline const juce::Identifier fixedOffset { "fixedOffset" };  // PlayedTiming (audio): ...and which sample of its file starts there
     inline const juce::Identifier warpMarkers { "warpMarkers" };  // PlayedTiming (audio): its warp markers before, "sample:tick ..."
     inline const juce::Identifier bpm         { "bpm" };
     inline const juce::Identifier curve       { "curve" };        // "jump" or "ramp"

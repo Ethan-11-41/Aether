@@ -174,6 +174,28 @@ TEST_CASE ("Duplicates go right after the originals", "[model][clips]")
     CHECK (clips::allClips (f.project).size() == 4);
 }
 
+TEST_CASE ("Duplicates of a clip that's nearly whole beats long stay on the beat", "[model][clips]")
+{
+    // A 2-beat loop (1 s at 120 BPM) saved as an MP3, with 40 ms of silence at its end.
+    Fixture f;
+    auto id = edit::addAudioClip (f.project, f.audioTrack, { "Audio/loop.mp3", "loop", rate, 48000 + 1920 }, 16 * q);
+    for (int copy = 1; copy <= 4; ++copy)
+    {
+        const auto copies = edit::duplicateClips (f.project, { id });
+        REQUIRE (copies.size() == 1);
+        id = copies[0];
+        CHECK (clips::findClip (f.project, id).getStart() == (16 + 2 * copy) * q);
+    }
+
+    // Lengths that are something else keep it exactly: a 32nd note, and one less than 2 beats.
+    for (const auto length : { 3000, 48000 - 3000 })
+    {
+        const auto other = edit::addAudioClip (f.project, f.audioTrack, { "Audio/cut.wav", "cut", rate, length }, 40 * q);
+        const auto copies = edit::duplicateClips (f.project, { other });
+        CHECK (clips::findClip (f.project, copies[0]).getStart() == 40 * q + (Tick) length * 40);
+    }
+}
+
 TEST_CASE ("Fades stay inside the clip", "[model][clips]")
 {
     Fixture f;

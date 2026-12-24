@@ -187,6 +187,29 @@ TEST_CASE ("Overlapping clips are mixed together", "[engine][clips]")
     CHECK_THAT (out.left[1500], WithinAbs (rampValue (1500) + rampValue (500) + rampValue (1000), 1e-6));
 }
 
+TEST_CASE ("A loop a moment longer than its file is silent there, then starts again on time", "[engine][clips][loop]")
+{
+    const auto audio = makeRamp (1000);
+    auto clip = basicClip (0, 4000);
+    clip.loop = true;
+    clip.offset = 100;
+    clip.contentLength = 950;   // 50 more than there is
+
+    for (const int blockSize : { 64, 512, 4000 })
+    {
+        INFO ("block size " << blockSize);
+        const auto out = play (clip, audio, 4000, blockSize);
+
+        for (int repeat = 0; repeat < 4; ++repeat)
+        {
+            CHECK (out.left[(size_t) (repeat * 950)] == rampValue (100));
+            CHECK (out.left[(size_t) (repeat * 950 + 899)] == rampValue (999));
+            CHECK (out.left[(size_t) (repeat * 950 + 900)] == 0.0f);
+            CHECK (out.left[(size_t) (repeat * 950 + 949)] == 0.0f);
+        }
+    }
+}
+
 TEST_CASE ("Clips play correctly through the transport loop", "[engine][clips][loop]")
 {
     const auto audio = makeRamp (100000);

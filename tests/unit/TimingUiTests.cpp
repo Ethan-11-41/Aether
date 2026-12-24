@@ -279,8 +279,51 @@ TEST_CASE ("The timing window works on a recording, through its hits", "[ui][tim
     CHECK_FALSE (warp::markersOf (clips::findClip (project, clipId)).empty());
     CHECK (panel.canPutBack());
 
-    // Without the recording's hits (still loading), it says there's too little to go on.
-    ui::TimingPanel loading (theme, project, { clipId }, false);
-    CHECK_FALSE (loading.getBeat().found);
-    CHECK (loading.getSummary().startsWith ("There are too few"));
+    // Without a way to hear the recording, there's too little to go on.
+    ui::TimingPanel deaf (theme, project, { clipId }, false);
+    CHECK_FALSE (deaf.getBeat().found);
+    CHECK (deaf.getSummary().startsWith ("There are too few"));
+}
+
+TEST_CASE ("The timing window waits for a recording that's still being read", "[ui][timing][audio]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    const auto theme = ui::Theme::dark();
+    Project project;
+    const auto track = edit::addTrack (project, TrackKind::audio).getId();
+    const auto clipId = edit::addAudioClip (project, track, { "Audio/take.wav", "Take 1", 48000.0, 20 * 48000 }, 0);
+
+    std::vector<audioonsets::Hit> hitList;   // none yet
+    ui::TimingPanel panel (theme, project, { clipId }, false, [&hitList] (const Clip&) { return hitList; });
+    CHECK_FALSE (panel.getBeat().found);
+    CHECK (panel.getSummary() == "Reading the recording...");
+
+    for (int b = 0; b < 28; ++b)
+        hitList.push_back ({ (juce::int64) (20000 + b * 32000), b % 4 == 0 ? 1.0f : 0.7f, b % 4 == 0 ? 0.9f : 0.1f });
+
+    juce::Thread::sleep (550);
+    juce::Timer::callPendingTimersSynchronously();
+    REQUIRE (panel.getBeat().found);
+    CHECK (panel.getBeat().bpm == Catch::Approx (90.0).margin (1.0));
+    CHECK (panel.getSummary().startsWith ("You played at about"));
+}
+
+TEST_CASE ("After a fix changed the song's tempo, the window says which tempo it means", "[ui][timing]")
+{
+    Fixture f;
+    const auto choice = [&] () -> juce::String
+    {
+        for (auto* child : f.panel->getChildren())
+            if (auto* button = dynamic_cast<juce::ToggleButton*> (child); button != nullptr && button->getButtonText().contains ("the song's tempo")
+                                                                         && button->getButtonText().startsWith ("120 BPM"))
+                return button->getButtonText();
+        return {};
+    };
+
+    CHECK (choice() == "120 BPM, the song's tempo");
+    REQUIRE (f.panel->apply());   // steady, at the tempo played: the song is at about 90 now
+    CHECK (timeline::buildTempoMap (f.project).tempoAt (0) < 100.0);
+
+    f.panel = std::make_unique<ui::TimingPanel> (f.theme, f.project, juce::StringArray { f.clipId }, false);
+    CHECK (choice() == "120 BPM, the song's tempo before it was changed to fix the timing");
 }

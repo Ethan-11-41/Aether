@@ -427,7 +427,13 @@ juce::StringArray edit::duplicateClips (Project& project, const juce::StringArra
         return newIds;
 
     project.getUndoManager().beginNewTransaction (originals.size() == 1 ? "Duplicate clip" : "Duplicate clips");
-    const auto shift = latest - earliest;
+    auto shift = latest - earliest;
+
+    // Nearly whole beats long: exactly that (no closer to the beat than the finest grid is).
+    const auto wholeBeats = (Tick) std::llround ((double) shift / (double) ticksPerQuarter) * ticksPerQuarter;
+    if (wholeBeats > 0 && std::abs (shift - wholeBeats) < ticksPerQuarter / 10
+        && std::abs (tempo.ticksToSeconds (earliest + shift) - tempo.ticksToSeconds (earliest + wholeBeats)) < warp::nearlyInTime)
+        shift = wholeBeats;
 
     for (const auto& clip : originals)
     {
@@ -552,6 +558,12 @@ bool edit::setClipFadeCurve (Project& project, const juce::String& clipId, bool 
     return true;
 }
 
+void edit::limitClipFades (Project& project, const juce::String& clipId)
+{
+    if (auto clip = clips::findClip (project, clipId); clip.isValid())
+        limitFades (project, clip);
+}
+
 bool edit::setClipGain (Project& project, const juce::String& clipId, double gainDb, bool newUndoStep)
 {
     auto clip = clips::findClip (project, clipId);
@@ -580,8 +592,11 @@ bool edit::setClipLooping (Project& project, const juce::String& clipId, bool sh
     if (shouldLoop)
     {
         // What you can see becomes the part that repeats.
-        set (project, clip, ids::contentLength, clip.getDuration());
+        const auto length = warp::loopLength (clip);
+        set (project, clip, ids::duration, length);
+        set (project, clip, ids::contentLength, length);
         set (project, clip, ids::phase, (juce::int64) 0);
+        limitFades (project, clip);
     }
     else
     {

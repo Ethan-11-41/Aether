@@ -93,14 +93,25 @@ namespace warp
         16th note in tempo ramps. */
     std::vector<TimePoint> timeMap (const Clip& clip, const TempoMap& tempo);
 
-    /** True if the clip can't simply play its recording: it follows the tempo and somewhere it
-        must play faster or slower (by more than a sample), or it's transposed. */
+    /** True if the clip can't simply play its recording: it's transposed, or it follows the tempo
+        and playing it at its own speed would be more than a millisecond early or late somewhere
+        (less can't be heard, and the recording itself always sounds best). */
     bool needsStretching (const Clip& clip, const TempoMap& tempo);
 
     /** A loop's tempo from its file name, if it says: "Drums 90 BPM", "beat_120bpm", or a bare
-        number between 60 and 200 ("Funk_Loop_96_Am") if the recording is a whole number of bars
-        at that tempo (`seconds` long). 0 if not. */
+        number between 60 and 200 ("Funk_Loop_96_Am") if the recording (`seconds` long) is as long
+        as a loop at that tempo would be: 1, 2, 3, 4, 6, 8, 12, 16 or 32 bars. 0 if not. */
     double bpmFromFileName (const juce::String& name, double seconds);
+
+    /** Loops are often a moment longer or shorter than their beats (MP3s have some silence at
+        their ends, a recording is stopped by hand): this close (seconds) counts as meant to be. */
+    constexpr double nearlyInTime = 0.06;
+
+    /** How much of an audio clip repeats if it's made to loop from now, in samples of its file:
+        what it plays, or, if it follows the tempo and that's nearly a whole number of beats,
+        exactly that (a loop must not drift away from the bars). May be a moment longer than its
+        file (then that much is silent). */
+    juce::int64 loopLength (const Clip& clip);
 }
 
 namespace edit
@@ -118,7 +129,7 @@ namespace edit
     bool followTempoFromNow (Project& project, const juce::String& clipId, bool newUndoStep = true);
 
     /** Sets the recording's own tempo (e.g. "this loop is 90 BPM"): a clip following the tempo
-        plays it in time with the song. */
+        plays it in time with the song. (Its warp markers' beats change in proportion.) */
     bool setClipBpm (Project& project, const juce::String& clipId, double bpm);
 
     /** Transposes audio clips (semitones, -24 to +24, to the cent), one undo step. */

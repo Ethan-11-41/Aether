@@ -111,6 +111,7 @@ ProjectView::ProjectView (AppContext& context, Project& projectToShow)
         found->emplace (file.getFullPathName(), hits);
         return hits;
     };
+    timeline->findHits = audioHits;
     timeline->isStretching = [this] (const juce::String& clipId) { return timelineSync.getStretchCache().isPreparing (clipId); };
     timeline->onQuantize = [this] (const juce::StringArray& clipIds)
     {
@@ -522,7 +523,8 @@ void ProjectView::importFiles (const juce::Array<juce::File>& allFiles, const ju
                     .withTitle ("Use the MIDI file's tempo?")
                     .withMessage (file.getFileName() + " was written at " + juce::String (fileTempo, 1) + " BPM; this song is at "
                                   + juce::String (current, 1) + " BPM.\n\nThe notes keep their place in the bars either way: "
-                                  "the tempo only changes how fast everything plays (recorded audio stays as it is).")
+                                  "the tempo only changes how fast everything plays (recordings that follow the song's "
+                                  "tempo are stretched to match, the others play at their own speed).")
                     .withButton ("Use " + juce::String (fileTempo, 1) + " BPM", 1)
                     .withButton ("Keep " + juce::String (current, 1) + " BPM", 0)
                     .withAssociatedComponent (this),
@@ -798,13 +800,13 @@ void ProjectView::showQuantizePanel (const juce::StringArray& clipIds, juce::Rec
 
             safeThis->ctx.settings.get().setValue (quantizeKey, settings.toString());
 
-            if (! midiClips.isEmpty())
-                edit::quantizeClips (safeThis->project, midiClips, settings.grid, settings.strength, settings.swing, settings.ends);
+            const auto notes = ! midiClips.isEmpty()
+                               && edit::quantizeClips (safeThis->project, midiClips, settings.grid, settings.strength, settings.swing, settings.ends);
 
-            // Recordings: their hits, through warp markers (one more undo step if there were both).
+            // Recordings: their hits, through warp markers (one undo step with the notes).
             if (! recordings.isEmpty())
                 edit::quantizeAudioClips (safeThis->project, recordings, safeThis->audioHits, settings.grid, settings.strength,
-                                          settings.swing);
+                                          settings.swing, ! notes);
         });
 
     juce::CallOutBox::launchAsynchronously (std::move (panel), screenArea, nullptr);

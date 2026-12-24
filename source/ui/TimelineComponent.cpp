@@ -564,7 +564,7 @@ public:
                                           "audio either side stretches to fit). Right-click to remove it.";
             case Zone::body:     return warp::followsTempo (hit.clip) && ! hit.clip.isLooping()
                                             ? "Drag to move the clip. It follows the song's tempo: double-click the waveform to add a "
-                                              "warp marker there. Right-click for more."
+                                              "warp marker there (on the nearest hit; hold Alt for exactly there). Right-click for more."
                                             : "Drag to move the clip, also onto another track. Ctrl+click to select several. "
                                               "Right-click for more (split, loop, volume, fades, tempo, pitch).";
             case Zone::none:     break;
@@ -723,13 +723,13 @@ public:
                 {
                     edit::removeWarpMarker (proj, id, index);
                 });
-                menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+                menu.showMenuAsync (menuOptions());
             }
             else if (hit.zone != Zone::none)
             {
                 if (! owner.selectedClips.contains (hit.clip.getId()))
                     owner.setSelection ({ hit.clip.getId() });
-                showClipMenu (hit.clip, owner.snap (owner.view.xToTick (e.x), e.mods));
+                buildClipMenu (hit.clip, owner.view.xToTick (e.x)).showMenuAsync (menuOptions());
             }
             else
             {
@@ -792,6 +792,12 @@ public:
             return;
         }
 
+        // A click that moves a pixel or two isn't a drag (an edge or a warp marker would jump to
+        // the nearest grid line).
+        if (! drag.moved && e.getDistanceFromDragStart() < 4)
+            return;
+
+        drag.moved = true;
         auto& proj = owner.project;
         const auto& tempo = owner.getTempo();
         const auto tick = owner.view.xToTick (e.x);
@@ -804,10 +810,6 @@ public:
         {
             case Zone::body:
             {
-                if (! drag.moved && e.getDistanceFromDragStart() < 4)
-                    return;
-
-                drag.moved = true;
                 const auto newAnchor = std::max<Tick> (0, owner.snap (drag.anchorStart + (tick - drag.downTick), e.mods));
                 const auto delta = newAnchor - drag.anchorStart;
                 const auto rowDelta = rowAt (e.y) - drag.downRow;
@@ -907,7 +909,7 @@ public:
             if (hit.clip.isMidi() && owner.onEditNotes)
                 owner.onEditNotes (hit.clip.getId());
             else if (! hit.clip.isMidi() && warp::followsTempo (hit.clip) && ! hit.clip.isLooping() && onWaveform)
-                addWarpMarkerAt (hit.clip, owner.view.xToTick (e.x));
+                addWarpMarkerAt (hit.clip, owner.view.xToTick (e.x), ! e.mods.isAltDown());
             else
                 askForClipName (hit.clip.getId());
         }
@@ -998,11 +1000,86 @@ private:
         return result;
     }
 
-    void addWarpMarkerAt (const Clip& clip, Tick tick)
+    /** Adds a warp marker at a position on the timeline, or exactly on the hit nearest to it, if
+        one is within a few pixels. */
+    void addWarpMarkerAt (const Clip& clip, Tick tick, bool onHits = true)
     {
         const warp::ClipTiming timing (clip);
-        const auto played = timing.playedAt (owner.getTempo(), (double) tick);
-        edit::addWarpMarker (owner.project, clip.getId(), (juce::int64) std::llround (timing.fileSampleAt (played)));
+        const auto& tempo = owner.getTempo();
+        auto sample = (juce::int64) std::llround (timing.fileSampleAt (timing.playedAt (tempo, (double) tick)));
+
+        if (onHits && owner.findHits)
+        {
+            constexpr auto near = 7.0;   // pixels
+            auto closest = near;
+
+            for (const auto& hit : owner.findHits (clip))
+            {
+                const auto played = (double) (hit.sample - clip.getOffset());
+                if (hit.strength < 0.1f || played < 0.0 || played >= (double) clip.getDuration())
+                    continue;
+
+                const auto away = std::abs (timing.tickAt (tempo, played) - (double) tick) / (double) ticksPerQuarter
+                                  * owner.view.getPixelsPerQuarter();
+                if (away < closest)
+                {
+                    closest = away;
+                    sample = hit.sample;
+                }
+            }
+        }
+
+        edit::addWarpMarker (owner.project, clip.getId(), sample);
+    }
+
+    juce::PopupMenu::Options menuOptions()
+    {
+        // (Nothing happens if the song is closed while the menu is open.)
+        return juce::PopupMenu::Options().withMousePosition().withDeletionCheck (*this);
+    }
+
+    /** The clips a choice in a clip's menu is for: the selected ones that fit, if it's one of
+        them, or just that one. */
+    juce::StringArray targetsOf (const Clip& clip, bool (*fits) (const Clip&)) const
+    {
+        juce::StringArray targets;
+        for (const auto& id : owner.selectedClips)
+            if (const auto c = clips::findClip (owner.project, id); c.isValid() && fits (c))
+                targets.add (id);
+
+        if (targets.contains (clip.getId()))
+            return targets;
+
+        return fits (clip) ? juce::StringArray { clip.getId() } : juce::StringArray();
+    }
+
+    /** "Fix timing", "Put the timing back" and "Quantize": for this clip, or all the selected
+        ones with it (notes and recordings played together are fixed together). */
+    void addTimingItems (juce::PopupMenu& menu, const Clip& clip)
+    {
+        auto& proj = owner.project;
+        juce::Component::SafePointer<TimelineComponent> safeOwner (&owner);
+        const auto several = [] (const juce::StringArray& ids)
+        {
+            return ids.size() > 1 ? " (the " + juce::String (ids.size()) + " selected clips)" : juce::String();
+        };
+
+        const auto played = targetsOf (clip, [] (const Clip& c) { return ! c.isLooping(); });
+        menu.addItem ("Fix timing (find the tempo you played)" + several (played) + "...", ! played.isEmpty(), false, [safeOwner, played]
+        {
+            if (safeOwner != nullptr && safeOwner->onFixTiming)
+                safeOwner->onFixTiming (played);
+        });
+
+        if (! played.isEmpty() && miditiming::wasFixed (proj, played))
+            menu.addItem ("Put the timing back as I played it" + several (played), [&proj, played] { edit::putBackAsPlayed (proj, played); });
+
+        const auto quantizable = targetsOf (clip, [] (const Clip& c) { return c.isMidi() || ! c.isLooping(); });
+        menu.addItem ("Quantize" + several (quantizable) + "... (Q)", ! quantizable.isEmpty(), false, [safeOwner, quantizable]
+        {
+            if (safeOwner != nullptr && safeOwner->onQuantize)
+                safeOwner->onQuantize (quantizable);
+        });
     }
 
     /** Where a position in a clip's fade units is: samples of an audio clip's file, ticks of a
@@ -1330,7 +1407,9 @@ private:
         }
     }
 
-    void showClipMenu (const Clip& clip, Tick clickTick)
+public:
+    /** A clip's right-click menu; `clickTick` is where it was clicked. */
+    juce::PopupMenu buildClipMenu (const Clip& clip, Tick clickTick)
     {
         auto& proj = owner.project;
         const auto id = clip.getId();
@@ -1361,30 +1440,7 @@ private:
                           [&proj, id, loop = ! clip.isLooping()] { edit::setPatternLooping (proj, id, loop); });
             menu.addSeparator();
 
-            // Timing (Milestone 15): for this clip, or all the selected MIDI clips with it.
-            juce::StringArray targets;
-            for (const auto& selected : owner.selectedClips)
-                if (const auto c = clips::findClip (proj, selected); c.isValid() && c.isMidi())
-                    targets.add (selected);
-
-            if (! targets.contains (id))
-                targets = { id };
-
-            const auto several = targets.size() > 1 ? " (the " + juce::String (targets.size()) + " selected clips)" : juce::String();
-            menu.addItem ("Fix timing (find the tempo you played)" + several + "...",
-                          ! miditiming::usableClips (proj, targets).isEmpty(), false, [safeOwner, targets]
-            {
-                if (safeOwner != nullptr && safeOwner->onFixTiming)
-                    safeOwner->onFixTiming (targets);
-            });
-            if (miditiming::wasFixed (proj, targets))
-                menu.addItem ("Put the timing back as I played it" + several, [&proj, targets] { edit::putBackAsPlayed (proj, targets); });
-
-            menu.addItem ("Quantize" + several + "... (Q)", [safeOwner, targets]
-            {
-                if (safeOwner != nullptr && safeOwner->onQuantize)
-                    safeOwner->onQuantize (targets);
-            });
+            addTimingItems (menu, clip);
             menu.addSeparator();
             menu.addItem ("Split at the playhead (S)", [safeOwner] { if (safeOwner) safeOwner->splitClipsAtPlayhead(); });
             menu.addItem ("Duplicate (Ctrl+D)", [safeOwner] { if (safeOwner) safeOwner->duplicateSelectedClips(); });
@@ -1393,8 +1449,7 @@ private:
             addFadeShapeMenus (menu, clip);
             menu.addSeparator();
             menu.addItem ("Rename...", [this, id] { askForClipName (id); });
-            menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
-            return;
+            return menu;
         }
 
         // What the file is, e.g. "Guitar.wav: 44.1 kHz, stereo, played at 48 kHz".
@@ -1482,32 +1537,15 @@ private:
 
         // Reverse: this clip, or all the selected audio clips with it.
         {
-            juce::StringArray targets;
-            for (const auto& selected : owner.selectedClips)
-                if (const auto c = clips::findClip (proj, selected); c.isValid() && ! c.isMidi())
-                    targets.add (selected);
-
-            if (! targets.contains (id))
-                targets = { id };
-
+            const auto targets = targetsOf (clip, [] (const Clip& c) { return ! c.isMidi(); });
             const auto reversed = clip.getName().endsWith (" (reversed)");
             const auto several = targets.size() > 1 ? " (the " + juce::String (targets.size()) + " selected clips)" : juce::String();
             menu.addItem (juce::String (reversed ? "Play forwards again" : "Reverse (play backwards)") + several,
                           [safeOwner, targets] { if (safeOwner != nullptr) safeOwner->reverseClips (targets); });
 
-            // Tempo and pitch (Milestone 17).
+            // Timing, tempo and pitch (Milestone 17).
             menu.addSeparator();
-            menu.addItem ("Fix timing (find the tempo you played)" + several + "...",
-                          ! miditiming::usableClips (proj, targets).isEmpty(), false, [safeOwner, targets]
-            {
-                if (safeOwner != nullptr && safeOwner->onFixTiming)
-                    safeOwner->onFixTiming (targets);
-            });
-            menu.addItem ("Quantize" + several + "... (Q)", ! clip.isLooping(), false, [safeOwner, targets]
-            {
-                if (safeOwner != nullptr && safeOwner->onQuantize)
-                    safeOwner->onQuantize (targets);
-            });
+            addTimingItems (menu, clip);
 
             const auto follows = warp::followsTempo (clip);
             menu.addItem ("Follow the song's tempo" + several, true, follows,
@@ -1573,10 +1611,10 @@ private:
         menu.addSeparator();
         menu.addItem ("Rename...", [this, id] { askForClipName (id); });
         menu.addItem ("Show the audio file in its folder", [file = owner.resolve (clip.getFile())] { file.revealToUser(); });
-
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        return menu;
     }
 
+private:
     void showLaneMenu (int row, Tick position)
     {
         const auto& proj = owner.project;
@@ -1632,7 +1670,7 @@ private:
 
         menu.addSeparator();
         menu.addSubMenu ("Add a sound effect here", effects);
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        menu.showMenuAsync (menuOptions());
     }
 
     /** Asks for a number (a small window), then calls `apply` with it. */
@@ -1693,6 +1731,12 @@ private:
 };
 
 //==============================================================================
+juce::PopupMenu TimelineComponent::createClipMenu (const juce::String& clipId, Tick tick)
+{
+    const auto clip = clips::findClip (project, clipId);
+    return clip.isValid() ? trackLanes->buildClipMenu (clip, tick) : juce::PopupMenu();
+}
+
 juce::String TimelineComponent::addSoundEffect (const juce::String& effectId, int bars, const juce::String& trackId, Tick position)
 {
     const auto rate = engine.getCurrentSampleRate() > 0.0 ? engine.getCurrentSampleRate() : 48000.0;

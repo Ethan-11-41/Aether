@@ -15,6 +15,7 @@
 #include "io/ProjectFiles.h"
 #include "model/ClipEdits.h"
 #include "model/Project.h"
+#include "time/AudioOnsets.h"
 #include "time/Grid.h"
 
 namespace aether::ui
@@ -138,8 +139,15 @@ public:
     std::function<void (const juce::String& clipId)> onEditNotes;       // its own editor (drum patterns: the drum editor)
     std::function<void (const juce::String& clipId)> onOpenPianoRoll;   // the piano roll, whatever it is
 
-    /** "Fix timing..." and "Quantize..." from a MIDI clip's menu, for these clips (Milestone 15). */
+    /** "Fix timing..." and "Quantize..." from a clip's menu, for these clips (Milestone 15). */
     std::function<void (const juce::StringArray& clipIds)> onFixTiming, onQuantize;
+
+    /** The hits in a recording (time/AudioOnsets), in samples of its file: a new warp marker
+        goes exactly on one that's under the mouse. Empty if they aren't known (yet). */
+    std::function<std::vector<audioonsets::Hit> (const Clip& clip)> findHits;
+
+    /** A clip's right-click menu, as if clicked at `tick` (for the tests). */
+    juce::PopupMenu createClipMenu (const juce::String& clipId, Tick tick);
 
     /** True while a clip's stretched audio is being made (shown on the clip). */
     std::function<bool (const juce::String& clipId)> isStretching;

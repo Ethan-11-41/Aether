@@ -35,7 +35,8 @@ namespace aether::ui
     see MidiTiming.h), so choices can be tried one after another; "Put it back as I played it"
     undoes the fixes.
 */
-class TimingPanel final : public juce::Component
+class TimingPanel final : public juce::Component,
+                          private juce::Timer
 {
 public:
     /** `hits` gives the hits of audio clips' recordings (see miditiming::AudioHits). */
@@ -94,6 +95,8 @@ private:
 
     void analyse (double hintBpm);
     void refresh();
+    void timerCallback() override;   // while a recording is still being read (its hits come later)
+    size_t countHits (bool& missing) const;
 
     const Theme& theme;
     Project& project;
@@ -103,6 +106,8 @@ private:
     double hint = 0.0;                 // the tempo the beat was looked for near (0: anywhere)
     int foundDownbeat = 0;             // where the analysis put bar 1 (before the arrows moved it)
     juce::uint64 analysedAt = 0;       // the project's change count when the beat was found
+    size_t hitsSeen = 0;               // the recordings' hits it was found from
+    int waited = 0;                    // timer ticks spent waiting for more
     Mode mode = Mode::steady;
     double strength = 1.0;
     bool useSongTempo = false, everyBeat = false;

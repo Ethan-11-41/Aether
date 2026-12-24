@@ -2,6 +2,7 @@
 #include "Warp.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "ClipEdits.h"
@@ -344,11 +345,21 @@ double warp::bpmFromFileName (const juce::String& name, double seconds)
         while (before > 0 && isSeparator (lower[before - 1]))
             --before;
 
-        auto digits = before;
-        while (digits > 0 && (juce::CharacterFunctions::isDigit (lower[digits - 1]) || lower[digits - 1] == '.'))
-            --digits;
+        const auto digitsBefore = [&lower] (int end)
+        {
+            auto from = end;
+            while (from > 0 && juce::CharacterFunctions::isDigit (lower[from - 1]))
+                --from;
+            return from;
+        };
 
+        // (The dot in "87.5" is a decimal point, the one in "Loop 2.90" isn't.)
+        const auto digits = digitsBefore (before);
         auto value = lower.substring (digits, before).getDoubleValue();
+
+        if (digits > 0 && before - digits <= 2 && lower[digits - 1] == '.')
+            if (const auto whole = digitsBefore (digits - 1); lower.substring (whole, digits - 1).getIntValue() >= 40)
+                value = lower.substring (whole, before).getDoubleValue();
 
         if (value <= 0.0)
         {
@@ -362,7 +373,8 @@ double warp::bpmFromFileName (const juce::String& name, double seconds)
             return value;
     }
 
-    // A bare number, if the recording is a whole number of bars (of 4 beats) at that tempo.
+    // A bare number, if the recording is as long as a loop at that tempo is (in bars of 4 beats).
+    constexpr std::array usualBars { 1, 2, 3, 4, 6, 8, 12, 16, 32 };
     juce::String token;
     for (auto c : lower + " ")
     {
@@ -375,11 +387,10 @@ double warp::bpmFromFileName (const juce::String& name, double seconds)
         if (token.isNotEmpty())
         {
             const auto value = token.getDoubleValue();
-            const auto beats = seconds * value / 60.0;
-            const auto whole = std::round (beats);
 
-            if (value >= 60.0 && value <= 200.0 && whole >= 4.0 && (int) whole % 4 == 0 && std::abs (beats - whole) < 0.01 * whole
-                && (isSeparator (c) || c == ' '))
+            if (value >= 60.0 && value <= 200.0 && (isSeparator (c) || c == ' ')
+                && std::any_of (usualBars.begin(), usualBars.end(),
+                                [&] (int bars) { return std::abs (seconds - bars * 4 * 60.0 / value) < nearlyInTime; }))
                 return value;
         }
 
@@ -387,6 +398,22 @@ double warp::bpmFromFileName (const juce::String& name, double seconds)
     }
 
     return 0.0;
+}
+
+juce::int64 warp::loopLength (const Clip& clip)
+{
+    const auto length = clip.getDuration();
+
+    if (! followsTempo (clip))
+        return length;
+
+    const ClipTiming timing (clip);
+    const auto offset = (double) clip.getOffset();
+    const auto first = timing.beatOf (offset);
+    const auto beats = std::round ((timing.beatOf (offset + (double) length) - first) / (double) ticksPerQuarter);
+    const auto whole = timing.fileSampleOf (first + beats * (double) ticksPerQuarter) - offset;
+
+    return beats >= 1.0 && std::abs (whole - (double) length) < nearlyInTime * clip.getSourceRate() ? (juce::int64) std::llround (whole) : length;
 }
 
 bool warp::needsStretching (const Clip& clip, const TempoMap& tempo)
@@ -403,7 +430,7 @@ bool warp::needsStretching (const Clip& clip, const TempoMap& tempo)
     const auto rate = clip.getSourceRate();
 
     for (const auto& point : timeMap (clip, tempo))
-        if (std::abs (point.seconds * rate - point.played) > 1.0)
+        if (std::abs (point.seconds - point.played / rate) > 0.001)
             return true;
 
     return false;
@@ -465,6 +492,18 @@ bool edit::setClipBpm (Project& project, const juce::String& clipId, double bpm)
         return false;
 
     project.getUndoManager().beginNewTransaction ("Set the clip's tempo");
+
+    // Its warp markers too: a recording that turns out to be twice as fast has twice the beats
+    // between any two moments of it.
+    if (auto markers = warp::markersOf (clip); ! markers.empty())
+    {
+        const auto first = markers.front().tick;
+        for (auto& m : markers)
+            m.tick = first + (Tick) std::llround ((double) (m.tick - first) * bpm / warp::bpmOf (clip));
+
+        writeMarkers (project, clip.getState(), tidy (markers));
+    }
+
     set (project, clip.getState(), ids::warpBpm, bpm);
     return true;
 }
@@ -508,9 +547,7 @@ bool edit::addWarpMarker (Project& project, const juce::String& clipId, juce::in
     // Following the tempo from now (if it wasn't), so nothing moves.
     if (! warp::followsTempo (clip))
     {
-        if (! clip.getState().hasProperty (ids::warpBpm))
-            followFromNow (project, clip, timeline::buildTempoMap (project));
-
+        followFromNow (project, clip, timeline::buildTempoMap (project));
         set (project, clip.getState(), ids::followTempo, true);
     }
 
@@ -586,6 +623,11 @@ bool edit::removeWarpMarker (Project& project, const juce::String& clipId, int i
 
     project.getUndoManager().beginNewTransaction ("Remove warp marker");
     markers.erase (markers.begin() + index);
+
+    // The one pinning the clip's start came with the first marker, and goes with the last.
+    if (markers.size() == 1 && markers.front().sample == clip.getOffset())
+        markers.clear();
+
     writeMarkers (project, clip.getState(), markers);
     return true;
 }

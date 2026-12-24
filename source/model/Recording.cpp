@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "MidiClips.h"
+#include "MidiTiming.h"
 #include "TimelineEdits.h"
 
 namespace aether
@@ -375,10 +376,18 @@ bool edit::setClipTake (Project& project, const juce::String& clipId, int take)
     auto& undo = project.getUndoManager();
     undo.beginNewTransaction ("Choose take " + juce::String (take + 1));
 
-    // The same part of a different pass: moving by whole takes keeps any trimming or splitting.
+    // The same part of a different pass: moving by whole takes keeps any trimming or splitting,
+    // and the clip's place in the bars (its warp markers move along).
     auto state = clip.getState();
-    const auto offset = clip.getOffset() + (take - clip.getTake()) * clip.getTakeLength();
-    state.setProperty (ids::offset, (juce::int64) std::max<juce::int64> (0, offset), &undo);
+    const auto offset = std::max<juce::int64> (0, clip.getOffset() + (take - clip.getTake()) * clip.getTakeLength());
+    const auto moved = offset - clip.getOffset();
+    shiftPlayedTiming (project, clipId, moved);
+
+    for (auto marker : state)
+        if (marker.hasType (ids::WarpMarker))
+            marker.setProperty (ids::sample, (juce::int64) marker[ids::sample] + moved, &undo);
+
+    state.setProperty (ids::offset, offset, &undo);
     state.setProperty (ids::take, take, &undo);
     return true;
 }

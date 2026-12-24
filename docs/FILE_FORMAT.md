@@ -299,6 +299,15 @@ Older versions of Aether keep these when they open and save a song, and ignore t
 
 Older versions of Aether keep these but play the clips at their own speed and pitch.
 
+### Added in Aether 0.18.1 (still format version 1)
+
+| Node | Property | Meaning |
+|---|---|---|
+| `PlayedTiming` (inside an audio clip whose timing was fixed) | `fixedOffset` | Which sample of the file the fix put at `fixedStart`. If that sample still plays there, the clip hasn't moved (its edges may have been trimmed or cut since). Missing: the clip's first sample. |
+
+A looping audio clip's `contentLength` may now go up to 60 ms past the end of its file (silent),
+so a loop whose file is a moment short repeats in whole beats.
+
 ## Rules for changing the format
 
 1. Never rename or reuse a node type or property name (see `source/model/Ids.h`).

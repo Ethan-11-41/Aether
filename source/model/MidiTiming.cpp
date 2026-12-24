@@ -136,16 +136,21 @@ namespace
     }
 
     /** An audio clip's record of its first timing fix (a recording is always "as played": the
-        record says where it was and what the song's tempo was), if the clip hasn't moved since. */
-    juce::ValueTree audioRecordOf (const Clip& clip)
+        record says where it was and what the song's tempo was), if the clip is still where the
+        fix put it. (Trimmed or cut since is fine: what's left of it still is.) */
+    juce::ValueTree audioRecordOf (const Clip& clip, const TempoMap& tempo)
     {
         const auto record = clip.getState().getChildWithName (ids::PlayedTiming);
 
-        if (clip.isMidi() || ! record.isValid() || ! record.hasProperty (ids::fixedStart)
-            || (Tick) (juce::int64) record[ids::fixedStart] != clip.getStart())
+        if (clip.isMidi() || clip.isLooping() || ! record.isValid() || ! record.hasProperty (ids::fixedStart))
             return {};
 
-        return record;
+        // Where the sample the fix started it with plays now. (Records from 0.18.0 don't say which
+        // that was: it's the clip's first, or the clip was trimmed and they don't fit any more.)
+        const auto offset = (juce::int64) record.getProperty (ids::fixedOffset, clip.getOffset());
+        const auto now = warp::ClipTiming (clip).tickAt (tempo, (double) (offset - clip.getOffset()));
+        constexpr auto slightly = (double) ticksPerQuarter / 480.0;   // (edges are on whole samples)
+        return std::abs (now - (double) (juce::int64) record[ids::fixedStart]) <= slightly ? record : juce::ValueTree();
     }
 
     juce::String markersText (const std::vector<warp::Marker>& markers)
@@ -168,22 +173,92 @@ namespace
     /** How an audio clip was before its first timing fix: where it started, and its warp. */
     struct AudioOriginal
     {
-        Tick start = 0;
+        Tick start = 0;                         // with the song's tempo as it was then...
+        double startSeconds = 0.0;              // ...and in seconds
         juce::int64 offset = 0, duration = 0;   // the part of the recording it played
         bool follows = false, hasBpm = false;
         double bpm = 120.0;
         juce::String markers;
+        juce::String tempo;                     // the song's tempo then
+        bool remembered = false;                // from its record (not simply as it is now)
     };
 
-    AudioOriginal originalOf (const Clip& clip)
+    /** From the clip's record, or (no fix yet, or moved by hand since) as it is now. The part of
+        the recording is what the clip plays now, so edges trimmed (or cut) since a fix stay that
+        way. `withLeadIn`: what the fix itself left out (before the song's start) is back. */
+    AudioOriginal originalOf (const Clip& clip, const TempoMap& tempo, bool withLeadIn = true)
     {
-        if (const auto record = audioRecordOf (clip); record.isValid())
-            return { (Tick) (juce::int64) record[ids::origin], (juce::int64) record[ids::offset], (juce::int64) record[ids::duration],
-                     (bool) record[ids::followTempo], record.hasProperty (ids::warpBpm),
-                     (double) record.getProperty (ids::warpBpm, 120.0), record[ids::warpMarkers].toString() };
+        const auto record = audioRecordOf (clip, tempo);
+        AudioOriginal original { clip.getStart(), tempo.ticksToSeconds (clip.getStart()), clip.getOffset(), clip.getDuration(),
+                                 warp::followsTempo (clip), clip.getState().hasProperty (ids::warpBpm), warp::bpmOf (clip),
+                                 markersText (warp::markersOf (clip)), tempoText (tempo.getTempoPoints()), false };
 
-        return { clip.getStart(), clip.getOffset(), clip.getDuration(), warp::followsTempo (clip),
-                 clip.getState().hasProperty (ids::warpBpm), warp::bpmOf (clip), markersText (warp::markersOf (clip)) };
+        if (! record.isValid())
+            return original;
+
+        original.start = (Tick) (juce::int64) record[ids::origin];
+        original.follows = (bool) record[ids::followTempo];
+        original.hasBpm = record.hasProperty (ids::warpBpm);
+        original.bpm = (double) record.getProperty (ids::warpBpm, 120.0);
+        original.markers = record[ids::warpMarkers].toString();
+        original.tempo = record[ids::tempoBefore].toString();
+        original.remembered = true;
+
+        const TempoMap before (tempoFromText (original.tempo), tempo.getTimeSignatures());
+        const auto end = clip.getOffset() + clip.getDuration();
+        const auto wasOffset = (juce::int64) record[ids::offset];
+        original.offset = wasOffset;
+
+        if (! withLeadIn || clip.getOffset() != (juce::int64) record.getProperty (ids::fixedOffset, clip.getOffset()))
+        {
+            // It starts at another sample now: where that one was, on the clip as it was.
+            auto was = clip.getState().createCopy();
+            for (int i = was.getNumChildren(); --i >= 0;)
+                if (was.getChild (i).hasType (ids::WarpMarker))
+                    was.removeChild (i, nullptr);
+
+            was.setProperty (ids::start, (juce::int64) original.start, nullptr);
+            was.setProperty (ids::offset, wasOffset, nullptr);
+            was.setProperty (ids::followTempo, original.follows, nullptr);
+            was.setProperty (ids::warpBpm, original.bpm, nullptr);
+
+            for (const auto& m : markersFromText (original.markers))
+                was.appendChild (juce::ValueTree (ids::WarpMarker, { { ids::sample, m.sample }, { ids::tick, (juce::int64) m.tick } }), nullptr);
+
+            // (Never before the song's start.)
+            const warp::ClipTiming timing { Clip (was) };
+            original.offset = std::max (clip.getOffset(), wasOffset + (juce::int64) std::ceil (timing.playedAt (before, 0.0)));
+            original.start = std::max<Tick> (0, (Tick) std::llround (timing.tickAt (before, (double) (original.offset - wasOffset))));
+        }
+
+        original.duration = std::max<juce::int64> (1, end - original.offset);
+        original.startSeconds = before.ticksToSeconds (original.start);
+        return original;
+    }
+
+    /** Remembers how an audio clip was before its first fix (`fixedStart` and `fixedOffset`: where
+        it is now, or will be when the edit that calls this is done). */
+    void rememberOriginal (Project& project, juce::ValueTree clip, const AudioOriginal& original, Tick fixedStart,
+                           juce::int64 fixedOffset, const juce::String& tempoAfter)
+    {
+        auto& undo = project.getUndoManager();
+
+        if (const auto old = clip.getChildWithName (ids::PlayedTiming); old.isValid())
+            clip.removeChild (old, &undo);
+
+        juce::ValueTree record (ids::PlayedTiming);
+        record.setProperty (ids::origin, (juce::int64) original.start, nullptr);
+        record.setProperty (ids::offset, original.offset, nullptr);
+        record.setProperty (ids::duration, original.duration, nullptr);
+        record.setProperty (ids::fixedStart, (juce::int64) fixedStart, nullptr);
+        record.setProperty (ids::fixedOffset, fixedOffset, nullptr);
+        record.setProperty (ids::tempoBefore, original.tempo, nullptr);
+        record.setProperty (ids::tempoAfter, tempoAfter, nullptr);
+        record.setProperty (ids::followTempo, original.follows, nullptr);
+        if (original.hasBpm)
+            record.setProperty (ids::warpBpm, original.bpm, nullptr);
+        record.setProperty (ids::warpMarkers, original.markers, nullptr);
+        clip.appendChild (record, &undo);
     }
 
     /** When a clip and its notes were played, in seconds, before anything changes. */
@@ -206,6 +281,7 @@ namespace
         bool audio = false;
         juce::int64 offset = 0, duration = 0;
         double rate = 48000.0;
+        AudioOriginal original;
     };
 
     std::vector<ClipTimes> timesOf (const Project& project, const juce::StringArray& clipIds, const TempoMap& tempo,
@@ -225,14 +301,11 @@ namespace
                 c.audio = true;
                 c.rate = clip.getSourceRate();
 
-                const auto record = audioRecordOf (clip);
-                const auto original = originalOf (clip);
-                c.remembered = record.isValid();
-                c.offset = original.offset;
-                c.duration = original.duration;
-                c.start = c.remembered ? TempoMap (tempoFromText (record[ids::tempoBefore].toString()), tempo.getTimeSignatures())
-                                             .ticksToSeconds ((Tick) (juce::int64) record[ids::origin])
-                                       : tempo.ticksToSeconds (clip.getStart());
+                c.original = originalOf (clip, tempo);
+                c.remembered = c.original.remembered;
+                c.offset = c.original.offset;
+                c.duration = c.original.duration;
+                c.start = c.original.startSeconds;
                 c.end = c.start + (double) c.duration / c.rate;
 
                 if (hits)
@@ -405,12 +478,11 @@ namespace
         and warp markers (at the clip's start and end, and at each of `pins`, seconds as played)
         stretch the recording to fit. It remembers where it was first (see audioRecordOf). */
     void placeAudio (Project& project, const ClipTimes& c, const std::function<Tick (double)>& toTick,
-                     const std::vector<double>& pins, const TempoMap& tempoAfter, const juce::String& tempoBefore)
+                     const std::vector<double>& pins, const TempoMap& tempoAfter, const TempoMap& tempoBefore)
     {
         auto& undo = project.getUndoManager();
         auto state = c.clip;
         const Clip clip (state);
-        const auto original = originalOf (clip);
 
         // Anything that would be before the song's start (e.g. silence before the first beat,
         // when bar 1 of the playing goes on the song's first bar) is trimmed off.
@@ -447,22 +519,20 @@ namespace
         state.setProperty (ids::duration, duration, &undo);
         state.setProperty (ids::contentLength, duration, &undo);
 
-        // What it was before the first fix, to start from (and put back) later.
-        if (const auto old = state.getChildWithName (ids::PlayedTiming); old.isValid())
-            state.removeChild (old, &undo);
+        edit::limitClipFades (project, clip.getId());
 
-        juce::ValueTree record (ids::PlayedTiming);
-        record.setProperty (ids::origin, (juce::int64) original.start, nullptr);
-        record.setProperty (ids::offset, original.offset, nullptr);
-        record.setProperty (ids::duration, original.duration, nullptr);
-        record.setProperty (ids::fixedStart, (juce::int64) start, nullptr);
-        record.setProperty (ids::tempoBefore, tempoBefore, nullptr);
-        record.setProperty (ids::tempoAfter, songTempoText (project), nullptr);
-        record.setProperty (ids::followTempo, original.follows, nullptr);
-        if (original.hasBpm)
-            record.setProperty (ids::warpBpm, original.bpm, nullptr);
-        record.setProperty (ids::warpMarkers, original.markers, nullptr);
-        state.appendChild (record, &undo);
+        // What it was before the first fix, to start from (and put back) later: when it was played,
+        // in the tempo this fix started from (if the song's tempo was changed by hand between two
+        // fixes, that's another place in the bars).
+        auto original = c.original;
+
+        if (const auto before = tempoText (tempoBefore.getTempoPoints()); original.tempo != before)
+        {
+            original.start = tempoBefore.secondsToTicks (original.startSeconds);
+            original.tempo = before;
+        }
+
+        rememberOriginal (project, state, original, start, offset, songTempoText (project));
     }
 
     /** Remembers how a clip was played (see above), replacing what it remembered before. */
@@ -768,6 +838,11 @@ double miditiming::songTempoAt (const Project& project, const juce::StringArray&
     return basis.tempo.tempoAt (basis.clips.empty() ? 0 : basis.tempo.secondsToTicks (earliestPlayed (basis)));
 }
 
+bool miditiming::songTempoIsFromBefore (const Project& project, const juce::StringArray& clipIds)
+{
+    return basisOf (project, usableClips (project, clipIds)).restore.has_value();
+}
+
 int miditiming::songTempoChanges (const Project& project, const juce::StringArray& clipIds, const AudioHits& hits)
 {
     return (int) basisOf (project, usableClips (project, clipIds), hits).tempo.getTempoPoints().size();
@@ -775,10 +850,12 @@ int miditiming::songTempoChanges (const Project& project, const juce::StringArra
 
 bool miditiming::remembersPlaying (const Project& project, const juce::StringArray& clipIds)
 {
+    const auto tempo = timeline::buildTempoMap (project);
+
     for (const auto& id : usableClips (project, clipIds))
     {
         const auto clip = clips::findClip (project, id);
-        if (playedMapOf (clip) || audioRecordOf (clip).isValid())
+        if (playedMapOf (clip) || audioRecordOf (clip, tempo).isValid())
             return true;
     }
 
@@ -821,7 +898,7 @@ bool edit::makeTimingSteady (Project& project, const juce::StringArray& clipIds,
     for (const auto& c : basis.clips)
     {
         if (c.audio)
-            placeAudio (project, c, toTick, plan->beats, tempoAfter, tempoBefore);   // a marker on every beat
+            placeAudio (project, c, toTick, plan->beats, tempoAfter, basis.tempo);   // a marker on every beat
         else
             remembered.emplace_back (c.clip, place (project, c, toTick));
     }
@@ -858,7 +935,7 @@ bool edit::makeTempoFollow (Project& project, const juce::StringArray& clipIds, 
     for (const auto& c : basis.clips)
     {
         if (c.audio)
-            placeAudio (project, c, toTick, tempoChanges, tempo, tempoBefore);   // in the bars from now on
+            placeAudio (project, c, toTick, tempoChanges, tempo, basis.tempo);   // in the bars from now on
         else
             remembered.emplace_back (c.clip, place (project, c, toTick));
     }
@@ -893,15 +970,17 @@ bool edit::putBackAsPlayed (Project& project, const juce::StringArray& clipIds, 
 
         if (c.audio && c.remembered)
         {
-            const auto original = originalOf (Clip (clip));
+            const auto& original = c.original;
+            const auto sameTempo = tempoText (tempo.getTempoPoints()) == original.tempo;
             edit::setWarp (project, Clip (clip).getId(), original.bpm, markersFromText (original.markers), {}, false);
             clip.setProperty (ids::followTempo, original.follows, &undo);
             if (! original.hasBpm)
                 clip.removeProperty (ids::warpBpm, &undo);
-            clip.setProperty (ids::start, (juce::int64) std::max<Tick> (0, tempo.secondsToTicks (c.start)), &undo);
+            clip.setProperty (ids::start, (juce::int64) std::max<Tick> (0, sameTempo ? original.start : tempo.secondsToTicks (c.start)), &undo);
             clip.setProperty (ids::offset, original.offset, &undo);
             clip.setProperty (ids::duration, original.duration, &undo);
             clip.setProperty (ids::contentLength, original.duration, &undo);
+            edit::limitClipFades (project, Clip (clip).getId());
         }
         else if (c.remembered)
         {
@@ -915,22 +994,59 @@ bool edit::putBackAsPlayed (Project& project, const juce::StringArray& clipIds, 
     return true;
 }
 
+namespace
+{
+    /** A hit that quantizing puts on a line of the grid. */
+    struct GridHit
+    {
+        juce::int64 sample = 0;
+        Tick now = 0, line = 0, target = 0;   // where it plays, its line, and where it goes (towards the line)
+        double fit = 0.0;                     // how likely it is the one meant for that line
+    };
+
+    /** The hits of a clip to move: for each line of the grid, the one meant for it (clear and
+        close; a ghost note or a grace note near it keeps its place between). */
+    std::vector<GridHit> hitsForGrid (const std::vector<audioonsets::Hit>& hits, const Clip& clip, const TempoMap& tempo,
+                                      GridSize size, double strength, double swing)
+    {
+        const warp::ClipTiming timing (clip);
+        const auto first = clip.getOffset(), last = first + clip.getDuration() - (juce::int64) (0.01 * clip.getSourceRate());
+        std::vector<GridHit> result;
+
+        for (const auto& h : hits)
+        {
+            if (h.strength < 0.1f || h.sample < first || h.sample >= last)
+                continue;
+
+            // On the song's grid: lines counted from the start of the bar the position is in.
+            const auto now = (Tick) std::llround (timing.tickAt (tempo, (double) (h.sample - first)));
+            const auto barStart = tempo.barToTicks (tempo.ticksToBarBeat (now).bar);
+            const auto step = gridStepAt (tempo, now, size);
+            const auto line = barStart + notes::quantizeTick (now - barStart, step, 1.0, swing);
+            const auto away = std::min (1.0, 2.0 * (double) std::abs (now - line) / (double) std::max<Tick> (1, step));
+            const GridHit hit { h.sample, now, line, now + (Tick) std::llround ((double) (line - now) * std::clamp (strength, 0.0, 1.0)),
+                                h.strength * (1.0 - 0.95 * away) };
+
+            if (result.empty() || line > result.back().line)
+                result.push_back (hit);
+            else if (hit.fit > result.back().fit)
+                result.back() = hit;
+        }
+
+        return result;
+    }
+}
+
 bool edit::quantizeAudioClips (Project& project, const juce::StringArray& clipIds, const miditiming::AudioHits& hits,
-                               GridSize grid, double strength, double swing)
+                               GridSize grid, double strength, double swing, bool newUndoStep)
 {
     if (! hits)
         return false;
 
     const auto tempo = timeline::buildTempoMap (project);
     const auto size = grid == GridSize::off ? GridSize::sixteenth : grid;
+    auto& undo = project.getUndoManager();
     bool started = false;
-
-    // On the song's grid: lines counted from the start of the bar the position is in.
-    const auto onGrid = [&] (Tick position)
-    {
-        const auto barStart = tempo.barToTicks (tempo.ticksToBarBeat (position).bar);
-        return barStart + notes::quantizeTick (position - barStart, gridStepAt (tempo, position, size), strength, swing);
-    };
 
     for (const auto& id : clipIds)
     {
@@ -939,37 +1055,123 @@ bool edit::quantizeAudioClips (Project& project, const juce::StringArray& clipId
         if (! clip.isValid() || clip.isMidi() || clip.isLooping())
             continue;
 
-        // Each clear hit (not the faintest) where it plays now, moved towards the grid; the clip's
-        // start and end stay where they are.
-        const warp::ClipTiming timing (clip);
-        const auto start = clip.getStart();
-        const auto offset = clip.getOffset(), duration = clip.getDuration();
-        const auto rate = clip.getSourceRate();
-        std::vector<warp::Marker> markers { { offset, 0 } };
+        auto moves = hitsForGrid (hits (clip), clip, tempo, size, strength, swing);
 
-        for (const auto& h : hits (clip))
-        {
-            const auto played = (double) (h.sample - offset);
-            if (h.strength < 0.1f || played < 0.01 * rate || played > (double) duration - 0.01 * rate)
-                continue;
-
-            const auto now = (Tick) std::llround (timing.tickAt (tempo, played));
-            markers.push_back ({ h.sample, onGrid (now) - start });
-        }
-
-        markers.push_back ({ offset + duration, timing.end (tempo) - start });
-
-        if (markers.size() <= 2)
+        if (moves.empty())
             continue;
 
-        if (! started)
-            project.getUndoManager().beginNewTransaction ("Quantize");
+        if (! started && newUndoStep)
+            undo.beginNewTransaction ("Quantize");
 
         started = true;
-        edit::setWarp (project, id, warp::followsTempo (clip) ? warp::bpmOf (clip) : tempo.tempoAt (start), markers, {}, false);
+
+        const warp::ClipTiming timing (clip);
+        const auto wasStart = clip.getStart(), wasEnd = timing.end (tempo);
+        const auto end = clip.getOffset() + clip.getDuration();
+        const auto wasRemembered = audioRecordOf (clip, tempo).isValid();
+        auto start = wasStart, newEnd = wasEnd;
+        auto offset = clip.getOffset();
+
+        // The clip's edges stay where they are, with the sound between an edge and the first (or
+        // last) hit stretched to fit, unless that would squeeze it to less than half: then the
+        // edge moves with the hit. (Nothing goes before the song's start: that much is trimmed,
+        // except a moment for the hit's attack.)
+        auto& first = moves.front();
+        const auto& last = moves.back();
+
+        if ((double) (first.sample - offset) < 0.01 * clip.getSourceRate() || first.target - wasStart < (first.now - wasStart) / 2)
+        {
+            start = wasStart + first.target - first.now;
+
+            if (start < 0)
+            {
+                const auto attack = std::max (offset, first.sample - (juce::int64) (0.002 * clip.getSourceRate()));
+                const auto lead = first.now - (Tick) std::llround (timing.tickAt (tempo, (double) (attack - offset)));
+                offset = std::min (offset + (juce::int64) std::ceil (timing.playedAt (tempo, (double) (wasStart - start))), attack);
+                first.target = std::max (first.target, lead);
+                start = 0;
+            }
+        }
+
+        if (wasEnd - last.target < (wasEnd - last.now) / 2)
+            newEnd = wasEnd + last.target - last.now;
+
+        std::vector<warp::Marker> markers;
+        if (offset < first.sample)
+            markers.push_back ({ offset, 0 });
+        for (const auto& m : moves)
+            markers.push_back ({ m.sample, m.target - start });
+        markers.push_back ({ end, newEnd - start });
+
+        edit::setWarp (project, id, warp::followsTempo (clip) ? warp::bpmOf (clip) : tempo.tempoAt (wasStart), markers, {}, false);
+
+        auto state = clip.getState();
+        state.setProperty (ids::start, (juce::int64) start, &undo);
+        state.setProperty (ids::offset, offset, &undo);
+        state.setProperty (ids::duration, end - offset, &undo);
+        state.setProperty (ids::contentLength, end - offset, &undo);
+        edit::limitClipFades (project, id);
+
+        // It still remembers how it was played, if it did.
+        if (auto record = state.getChildWithName (ids::PlayedTiming); wasRemembered && record.isValid())
+        {
+            const auto fixedOffset = (juce::int64) record.getProperty (ids::fixedOffset, clip.getOffset());
+            record.setProperty (ids::fixedStart, (juce::int64) std::llround (warp::ClipTiming (clip).tickAt (tempo, (double) (fixedOffset - offset))), &undo);
+        }
     }
 
     return started;
+}
+
+//==============================================================================
+void edit::shiftPlayedTiming (Project& project, const juce::String& clipId, juce::int64 samples)
+{
+    const auto clip = clips::findClip (project, clipId);
+    const auto tempo = timeline::buildTempoMap (project);
+    const auto record = audioRecordOf (clip, tempo);
+
+    if (! record.isValid())
+        return forgetPlayedTiming (project, clipId);
+
+    auto original = originalOf (clip, tempo);
+    original.offset += samples;
+
+    auto markers = markersFromText (original.markers);
+    for (auto& m : markers)
+        m.sample += samples;
+    original.markers = markersText (markers);
+
+    rememberOriginal (project, clip.getState(), original, clip.getStart(), clip.getOffset() + samples, record[ids::tempoAfter].toString());
+}
+
+void edit::reversePlayedTiming (Project& project, const juce::String& clipId, juce::int64 fileLength)
+{
+    const auto clip = clips::findClip (project, clipId);
+    const auto tempo = timeline::buildTempoMap (project);
+    const auto record = audioRecordOf (clip, tempo);
+
+    if (! record.isValid())
+        return forgetPlayedTiming (project, clipId);
+
+    // What the clip plays, turned round where it was.
+    auto original = originalOf (clip, tempo, false);
+    original.offset = fileLength - original.offset - original.duration;
+
+    std::vector<warp::Marker> flipped;
+    for (const auto& m : markersFromText (original.markers))
+        flipped.insert (flipped.begin(), { fileLength - m.sample, -m.tick });
+    original.markers = markersText (flipped);
+
+    rememberOriginal (project, clip.getState(), original, clip.getStart(), fileLength - clip.getOffset() - clip.getDuration(),
+                      record[ids::tempoAfter].toString());
+}
+
+void edit::forgetPlayedTiming (Project& project, const juce::String& clipId)
+{
+    auto state = clips::findClip (project, clipId).getState();
+
+    if (const auto record = state.getChildWithName (ids::PlayedTiming); record.isValid())
+        state.removeChild (record, &project.getUndoManager());
 }
 
 } // namespace aether

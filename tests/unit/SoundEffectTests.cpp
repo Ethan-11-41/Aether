@@ -266,6 +266,31 @@ TEST_CASE ("A sound effect in the song can be swapped, made longer or made again
     CHECK (changeSoundEffect (project, location, id, "no such effect", 1, rate).isNotEmpty());
 }
 
+TEST_CASE ("A sound effect that was trimmed or cut still belongs to its bar", "[soundfx][import]")
+{
+    juce::ScopedJuceInitialiser_GUI juceInit;
+    TempFolder temp;
+    const ProjectLocation location (temp.folder.getChildFile ("Song.aether"));
+    Project project;   // 120 BPM, 4/4: a bar is 2 seconds
+    const auto fx = edit::addTrack (project, TrackKind::audio, -1, true, "FX").getId();
+    const auto bar = 4 * q;
+
+    // A 4-bar riser into bar 9, its first bar trimmed off, then swapped: still into bar 9.
+    const auto r = addSoundEffect (project, location, "riser-noise", 4, fx, 8 * bar, rate);
+    REQUIRE (r.problem.isEmpty());
+    REQUIRE (edit::trimClipStart (project, r.clipId, 5 * bar));
+    REQUIRE (changeSoundEffect (project, location, r.clipId, "riser-synth", 2, rate).isEmpty());
+    const auto clip = clips::findClip (project, r.clipId);
+    CHECK (clip.getStart() == 6 * bar);
+    CHECK (clip.getEnd (timeline::buildTempoMap (project)) == 8 * bar);
+
+    // Cut in two: the second half too.
+    const auto half = edit::splitClip (project, r.clipId, 7 * bar);
+    REQUIRE (half.isNotEmpty());
+    REQUIRE (changeSoundEffect (project, location, half, "impact", 1, rate).isEmpty());
+    CHECK (clips::findClip (project, half).getStart() == 8 * bar);
+}
+
 TEST_CASE ("Sound effects stay in their bars when the tempo changes", "[soundfx][import][warp]")
 {
     juce::ScopedJuceInitialiser_GUI juceInit;

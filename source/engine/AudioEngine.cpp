@@ -382,7 +382,12 @@ void AudioEngine::renderClips (const TimelineSnapshot& timeline, std::int64_t fr
                 const auto source = clip.loop ? clip.offset + (clip.phase + pos) % clip.contentLength
                                               : clip.offset + pos;
                 if (source >= audioLength)
+                {
+                    if (clip.loop)
+                        continue;   // silent until it repeats
+
                     break;
+                }
 
                 auto gain = clip.gain;
 

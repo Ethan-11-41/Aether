@@ -34,7 +34,8 @@
     remembers, on each clip, when each moment of it was played (and the song's tempo before),
     so trying "steady" and then "follow" (or another tempo) gives the same as trying it first.
     Notes moved by hand since keep their place among the notes around them; a clip moved by hand
-    is taken as it is now. putBackAsPlayed() undoes the fixes, however many there were.
+    is taken as it is now (a clip trimmed or cut keeps what it remembers, for the part that's
+    left). putBackAsPlayed() undoes the fixes, however many there were.
 */
 namespace aether
 {
@@ -81,6 +82,9 @@ namespace miditiming
         changed it, if one did: a new fix starts from that). */
     double songTempoAt (const Project& project, const juce::StringArray& clipIds, const AudioHits& hits = {});
 
+    /** True if that's a tempo from before a timing fix (and not the song's tempo now). */
+    bool songTempoIsFromBefore (const Project& project, const juce::StringArray& clipIds);
+
     /** How many tempo changes the song has, counted the same way. */
     int songTempoChanges (const Project& project, const juce::StringArray& clipIds, const AudioHits& hits = {});
 
@@ -107,11 +111,21 @@ namespace edit
         remembered. */
     bool putBackAsPlayed (Project& project, const juce::StringArray& clipIds, const miditiming::AudioHits& hits = {});
 
-    /** Quantizes audio clips (Milestone 17): each hit (time/AudioOnsets) moves towards the
-        song's grid by `strength` (with `swing`), through warp markers, so the recording is
-        stretched between them. The clip's start and end stay. One undo step ("Quantize"). */
+    /** Quantizes audio clips (Milestone 17): on each line of the song's grid, the hit meant for it
+        (time/AudioOnsets: a clear one close to it) moves towards it by `strength` (with `swing`),
+        through warp markers, so the recording is stretched between them. The clip's start and end
+        stay, unless the first or last hit needs the room. One undo step ("Quantize"; or part of
+        the last one). */
     bool quantizeAudioClips (Project& project, const juce::StringArray& clipIds, const miditiming::AudioHits& hits,
-                             GridSize grid, double strength, double swing);
+                             GridSize grid, double strength, double swing, bool newUndoStep = true);
+
+    /** For edits that change what an audio clip plays, before they do (and in their undo step):
+        what the clip remembers of how it was played changes to match. For another take, `samples`
+        further on in the file; for a reversed copy of its file (`fileLength` samples long); or for
+        something else altogether, it forgets. */
+    void shiftPlayedTiming (Project& project, const juce::String& clipId, juce::int64 samples);
+    void reversePlayedTiming (Project& project, const juce::String& clipId, juce::int64 fileLength);
+    void forgetPlayedTiming (Project& project, const juce::String& clipId);
 }
 
 } // namespace aether

@@ -183,16 +183,111 @@ TEST_CASE ("Warp markers pin a moment of the audio to a beat, and can be dragged
     // Too close to one that's there: nothing added.
     CHECK_FALSE (edit::addWarpMarker (f.project, f.clipId, 48001));
 
-    // Removed: back to the clip's own tempo.
+    // Removed: back to the clip's own tempo (the one at its start goes with the last of the others).
     REQUIRE (edit::removeWarpMarker (f.project, f.clipId, 1));
     CHECK (f.end() == 12 * q);
-    REQUIRE (edit::clearWarpMarkers (f.project, f.clipId));
     CHECK (warp::markersOf (f.clip()).empty());
+    CHECK_FALSE (edit::clearWarpMarkers (f.project, f.clipId));
 
     // Each was one undo step.
     undo.undo();
+    CHECK (warp::markersOf (f.clip()).size() == 2);
+    REQUIRE (edit::clearWarpMarkers (f.project, f.clipId));
+    CHECK (warp::markersOf (f.clip()).empty());
     undo.undo();
     CHECK (warp::markersOf (f.clip()).size() == 2);
+}
+
+TEST_CASE ("Adding a warp marker to a loop playing at its own speed moves nothing", "[warp]")
+{
+    // A 90 BPM loop in a 120 BPM song, told not to follow the song's tempo.
+    Fixture f;
+    REQUIRE (edit::setClipBpm (f.project, f.clipId, 90.0));
+    REQUIRE_FALSE (warp::followsTempo (f.clip()));
+    CHECK (f.end() == 12 * q);
+
+    REQUIRE (edit::addWarpMarker (f.project, f.clipId, 48000));
+    CHECK (warp::followsTempo (f.clip()));
+    CHECK (f.end() == 12 * q);   // (it jumped to the length of 6 beats at 120: 10 q)
+    CHECK (warp::ClipTiming (f.clip()).tickAt (f.tempo(), 48000.0) == Catch::Approx (6.0 * q).margin (1.0));
+    CHECK_FALSE (warp::needsStretching (f.clip(), f.tempo()));
+
+    f.project.getUndoManager().undo();
+    CHECK_FALSE (warp::followsTempo (f.clip()));
+    CHECK (warp::bpmOf (f.clip()) == 90.0);
+}
+
+TEST_CASE ("Setting a clip's own tempo keeps its warp markers in proportion", "[warp]")
+{
+    // A marker pulled half a beat late on a clip taken to be at 120; it's really twice as fast.
+    Fixture f;
+    REQUIRE (edit::addWarpMarker (f.project, f.clipId, 48000));
+    REQUIRE (edit::moveWarpMarker (f.project, f.clipId, 1, 6 * q + q / 2));
+    REQUIRE (f.end() == 12 * q + q / 2);
+
+    REQUIRE (edit::setClipBpm (f.project, f.clipId, 240.0));
+    CHECK (warp::markersOf (f.clip()).size() == 2);
+    CHECK (warp::ClipTiming (f.clip()).tickAt (f.tempo(), 48000.0) == Catch::Approx (9.0 * q).margin (1.0));   // 5 beats in, not 2.5
+    CHECK (f.end() == 21 * q);
+
+    // One undo step.
+    f.project.getUndoManager().undo();
+    CHECK (f.end() == 12 * q + q / 2);
+}
+
+TEST_CASE ("A recording that follows the tempo loops in whole beats", "[warp][loop]")
+{
+    // Files a moment longer or shorter than 8 beats (at 120 BPM: 4 s): each repeat is 8 beats.
+    for (const auto extra : { 0, 1440, -960, 2400, 12000, -12000 })
+    {
+        INFO ("extra " << extra);
+        Project project;
+        const auto track = edit::addTrack (project, TrackKind::audio).getId();
+        const auto id = edit::addAudioClip (project, track, { "Audio/loop.wav", "loop", rate, 4 * 48000 + extra }, 4 * q);
+        REQUIRE (edit::setFollowTempo (project, { id }, true));
+        REQUIRE (edit::setClipLooping (project, id, true));
+
+        const auto clip = clips::findClip (project, id);
+        const auto nearly = std::abs (extra) < 0.06 * rate;
+        const auto expected = nearly ? 4 * 48000 : 4 * 48000 + extra;
+        CHECK (clip.getContentLength() == expected);
+        CHECK (clip.getDuration() == expected);
+
+        if (nearly)
+        {
+            // Pulled out to 40 bars, its last repeat still starts on its bar.
+            REQUIRE (edit::trimClipEnd (project, id, 164 * q));
+            CHECK (warp::ClipTiming (clip).tickAt (timeline::buildTempoMap (project), 19.0 * 4 * 48000) == Catch::Approx (156.0 * q).margin (1.0));
+        }
+
+        edit::setClipLooping (project, id, false);
+        CHECK (clip.getDuration() <= clip.getSourceLength());
+    }
+
+    // One that plays at its own speed repeats exactly what it shows, as before.
+    Project project;
+    const auto track = edit::addTrack (project, TrackKind::audio).getId();
+    const auto id = edit::addAudioClip (project, track, { "Audio/loop.wav", "loop", rate, 4 * 48000 + 1440 }, 0);
+    REQUIRE (edit::setClipLooping (project, id, true));
+    CHECK (clips::findClip (project, id).getContentLength() == 4 * 48000 + 1440);
+}
+
+TEST_CASE ("A recording made in time isn't stretched, even through a tempo ramp", "[warp]")
+{
+    // 16 bars recorded with the metronome while the song speeds up from 100 to 120.
+    Project project;
+    edit::setTempo (project, 0, 100.0);
+    edit::addTempoChange (project, 16 * q, 100.0);
+    edit::setTempoCurve (project, 1, TempoCurve::ramp);
+    edit::addTempoChange (project, 48 * q, 120.0);
+    const auto track = edit::addTrack (project, TrackKind::audio).getId();
+    const auto id = edit::addAudioClip (project, track, { "Audio/take.wav", "take", rate, 34 * 48000 }, 4 * q);
+    REQUIRE (edit::setFollowTempo (project, { id }, true));
+    CHECK_FALSE (warp::needsStretching (clips::findClip (project, id), timeline::buildTempoMap (project)));
+
+    // A tempo half a percent off, over a minute, is stretched: it would end up audibly late.
+    edit::setTempo (project, 0, 100.5);
+    CHECK (warp::needsStretching (clips::findClip (project, id), timeline::buildTempoMap (project)));
 }
 
 TEST_CASE ("Changing one warp marker of many touches only that one", "[warp]")
@@ -283,10 +378,17 @@ TEST_CASE ("A loop's tempo is read from its file name", "[warp][import]")
     CHECK (warp::bpmFromFileName ("beat_120bpm_Am", 7.0) == 120.0);
     CHECK (warp::bpmFromFileName ("Groove-BPM-95", 1.0) == 95.0);
     CHECK (warp::bpmFromFileName ("Shaker (87.5 bpm)", 1.0) == 87.5);
+    CHECK (warp::bpmFromFileName ("Loop.90bpm", 1.0) == 90.0);        // (these dots aren't decimal points)
+    CHECK (warp::bpmFromFileName ("Kick v2.90 BPM", 1.0) == 90.0);
+    CHECK (warp::bpmFromFileName ("Drums 92.75bpm", 1.0) == 92.75);
+    CHECK (warp::bpmFromFileName ("BPM_104.5_keys", 1.0) == 104.5);
 
     // A bare number, only if the recording is whole bars at that tempo (2 bars at 96: 5 s).
     CHECK (warp::bpmFromFileName ("Funk_Loop_96_Am", 5.0) == 96.0);
+    CHECK (warp::bpmFromFileName ("Funk_Loop_96_Am", 5.05) == 96.0);   // an MP3's bit of silence
     CHECK (warp::bpmFromFileName ("Funk_Loop_96_Am", 4.3) == 0.0);
+    CHECK (warp::bpmFromFileName ("Vocal take 96", 181.5) == 0.0);     // (72.6 bars; only just off, compared to its length)
+    CHECK (warp::bpmFromFileName ("Vocal take 96", 182.5) == 0.0);     // 73 bars: not a loop
     CHECK (warp::bpmFromFileName ("Take 3", 5.0) == 0.0);
     CHECK (warp::bpmFromFileName ("Vocals 2026", 5.0) == 0.0);
     CHECK (warp::bpmFromFileName ("Guitar", 5.0) == 0.0);

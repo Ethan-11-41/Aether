@@ -7,6 +7,7 @@
 #include "dsp/SoundEffects.h"
 #include "model/EditCommands.h"
 #include "model/MidiClips.h"
+#include "model/MidiTiming.h"
 #include "model/TimelineEdits.h"
 #include "model/Warp.h"
 
@@ -274,17 +275,20 @@ juce::StringArray reverseClips (Project& project, const ProjectLocation& locatio
 
         // The same part of the recording, backwards: [offset, offset + content) becomes
         // [length - offset - content, length - offset); a loop's phase runs the other way too.
+        // (A loop's content can go on a moment past the end of the file, in silence: `past`.)
         auto& undo = project.getUndoManager();
         auto state = clip.getState();
         const auto content = clip.getContentLength();
         const auto offset = clip.getOffset();
         const auto duration = clip.getDuration();
+        const auto past = std::max<juce::int64> (0, offset + content - length);
 
+        edit::reversePlayedTiming (project, id, length);
         state.setProperty (ids::file, relativePathInProject (location, target), &undo);
-        state.setProperty (ids::offset, (juce::int64) std::max<juce::int64> (0, length - offset - content), &undo);
+        state.setProperty (ids::offset, length - offset - content + past, &undo);
 
         if (clip.isLooping())
-            state.setProperty (ids::phase, (juce::int64) ((content - (clip.getPhase() + duration) % content) % content), &undo);
+            state.setProperty (ids::phase, (2 * content - (clip.getPhase() + duration) % content - past % content) % content, &undo);
 
         if (clip.getNumTakes() > 1)
         {
@@ -301,8 +305,9 @@ juce::StringArray reverseClips (Project& project, const ProjectLocation& locatio
             for (const auto& m : markers)
                 flipped.push_back ({ length - m.sample, -m.tick });
 
+            const auto follows = warp::followsTempo (clip);   // (setWarp turns it on)
             edit::setWarp (project, id, warp::bpmOf (clip), flipped, {}, false);
-            state.setProperty (ids::followTempo, warp::followsTempo (clip), &undo);
+            state.setProperty (ids::followTempo, follows, &undo);
         }
 
         const auto name = clip.getName();
@@ -473,12 +478,14 @@ juce::String changeSoundEffect (Project& project, const ProjectLocation& locatio
         return "There's no sound effect called " + effectId + ".";
 
     // The bar line it belongs to stays: where a build-up ends (what it rises into), where
-    // anything else starts. It's remembered in ticks from the clip's start, so it moves with the
-    // clip and stays on its bar when the tempo changes.
+    // anything else starts. It's remembered in ticks from the start of the effect (its clip may
+    // have been trimmed or cut since), so it moves with the clip and stays on its bar when the
+    // tempo changes.
     const auto clip = clips::findClip (project, clipId);
     const auto tempo = timeline::buildTempoMap (project);
+    const auto effectStart = warp::ClipTiming (clip).tickAt (tempo, clip.isLooping() ? (double) -clip.getPhase() : (double) -clip.getOffset());
     const auto anchor = clip.getState().hasProperty (ids::effectBar)
-                            ? clip.getStart() + (Tick) (juce::int64) clip.getState()[ids::effectBar]
+                            ? (Tick) std::llround (effectStart) + (Tick) (juce::int64) clip.getState()[ids::effectBar]
                             : (was->buildsUp ? clip.getEnd (tempo) : clip.getStart());
     const auto rate = sampleRate > 0.0 ? sampleRate : 48000.0;
     bars = std::clamp (bars, 1, 64);
@@ -493,6 +500,7 @@ juce::String changeSoundEffect (Project& project, const ProjectLocation& locatio
 
     // The same clip (its volume, fades and track stay), playing the new sound from its start.
     auto state = clip.getState();
+    edit::forgetPlayedTiming (project, clipId);
     const auto length = made.source.lengthInSamples;
     state.setProperty (ids::name, made.source.name, &undo);
     state.setProperty (ids::file, made.source.file, &undo);
