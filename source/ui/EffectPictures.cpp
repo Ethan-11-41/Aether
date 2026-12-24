@@ -3,7 +3,9 @@
 
 #include "PitchPicture.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "dsp/ColourEffects.h"
 #include "dsp/Dynamics.h"
@@ -193,6 +195,15 @@ void EffectPicture::tick()
     meterValue = meter != nullptr ? meter() : 0.0f;
     history[historyPosition] = meterValue;
     historyPosition = (historyPosition + 1) % history.size();
+
+    const auto wasAtRest = std::exchange (atRest, std::all_of (history.begin(), history.end(),
+                                                               [this] (float reading) { return std::abs (reading - meterValue) < 0.005f; }));
+    if (! atRest || ! wasAtRest)
+        repaint();
+}
+
+void EffectPicture::animate()
+{
     animationSeconds += 1.0 / 30.0;
     repaint();
 }
@@ -751,7 +762,7 @@ public:
     {
         // Only moves when it's sweeping.
         if (value (dsp::filter::lfoDepth) > 0.0f)
-            EffectPicture::tick();
+            animate();
     }
 };
 
@@ -764,6 +775,8 @@ public:
         setTooltip ("A copy of the sound is mixed in a few milliseconds late, and how late wavers up and down "
                     "(rate: how fast, depth: how far). Left and right waver apart, which makes it wider.");
     }
+
+    void tick() override   { animate(); }
 
     void paint (juce::Graphics& g) override
     {

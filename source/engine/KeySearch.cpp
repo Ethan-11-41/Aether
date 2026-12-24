@@ -69,8 +69,8 @@ void KeySearch::start (const Project& project, const ProjectLocation& location, 
 
             if (auto audio = audioFiles.getAudio (file))
                 listening.push_back ({ part, std::move (audio) });
-            else if (audioFiles.getState (file) == AudioFileCache::State::loading)
-                stillLoading = true;
+            else if (audioFiles.getState (file) != AudioFileCache::State::failed)
+                stillLoading = true;     // (or loaded just now, between these two questions)
         }
 
     // (This waits for its worker when it goes, so the worker can use it.)

@@ -304,9 +304,10 @@ Separate process:   plug-in scanner
   switched-off effect is still run (into a scratch buffer) so it's ready when it comes back.
 - Effect windows read what an effect is doing (how much a compressor is turning down) through
   `dsp::Effect::getMeter()`: one atomic value the effect writes on the audio thread and the
-  window reads about 30 times a second, so neither ever waits for the other. The windows'
-  pictures are drawn from the same functions the sound uses (`eq::responseDb`,
-  `compressor::outputDb`, `reverb::decaySeconds`...), so the picture is what you hear.
+  window reads about 30 times a second, so neither ever waits for the other. A picture that hasn't
+  changed since isn't drawn again. The pictures are drawn from the same functions the sound uses
+  (`eq::responseDb`, `compressor::outputDb`, `reverb::decaySeconds`...), so the picture is what you
+  hear.
 - An effect's settings are properties of its `Insert` node named after its parameters. The names
   `id`, `type`, `bypass`, `preset` and `name` are the node's own, so no setting may use them (a
   test checks this). A setting can be `hidden` (it has no knob and can't be automated: the window's

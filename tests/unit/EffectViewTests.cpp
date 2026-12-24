@@ -58,6 +58,21 @@ namespace
         Project project;
         juce::String track;
     };
+
+    /** Counts how often a component asks to be drawn again. */
+    class DrawCounter final : public juce::CachedComponentImage
+    {
+    public:
+        static void watch (juce::Component& c, int& count)     { c.setCachedComponentImage (new DrawCounter (count)); count = 0; }
+        void paint (juce::Graphics&) override                  {}
+        bool invalidateAll() override                          { ++count; return true; }
+        bool invalidate (const juce::Rectangle<int>&) override { ++count; return true; }
+        void releaseResources() override                       {}
+
+    private:
+        explicit DrawCounter (int& c) : count (c) {}
+        int& count;
+    };
 }
 
 TEST_CASE ("Every effect's window has a control for every setting, and draws with every preset", "[ui][effects]")
@@ -215,6 +230,71 @@ TEST_CASE ("Dragging the EQ's points changes the bands, one undo step per drag",
     const auto before = f.project.getUndoManager().getNumActionsInCurrentTransaction();
     f.drag (picture, { 2.0f, 2.0f }, { 50.0f, 50.0f });
     CHECK (f.project.getUndoManager().getNumActionsInCurrentTransaction() == before);
+}
+
+TEST_CASE ("An effect's picture is drawn again only when it has changed", "[ui][effects]")
+{
+    Fixture f;
+    constexpr int seconds = 30;   // ticks in one
+
+    // The live meters: still while they rest, whatever they rest at.
+    for (const auto* type : { "compressor", "limiter", "gate", "deesser" })
+    {
+        INFO (type);
+        const auto insert = edit::addInsert (f.project, f.track, type);
+        ui::EffectView view (f.theme, f.project, insert);
+        auto reading = 0.0f;
+        int drawn = 0;
+        view.meter = [&] { return reading; };
+        DrawCounter::watch (view.getPicture(), drawn);
+        const auto wait = [&] (int ticks) { drawn = 0; for (int i = 0; i < ticks; ++i) view.getPicture().tick(); return drawn; };
+
+        wait (1);
+        CHECK (wait (10 * seconds) == 0);
+        reading = 6.0f;
+        CHECK (wait (4 * seconds) == 4 * seconds);     // the line of the last five seconds moves
+        CHECK (wait (2 * seconds) < 2 * seconds);
+        CHECK (wait (2 * seconds) == 0);
+        reading = 0.0f;
+        CHECK (wait (1) == 1);
+        CHECK (wait (6 * seconds) >= 4 * seconds);
+        CHECK (wait (2 * seconds) == 0);
+
+        // Changing a setting always shows.
+        drawn = 0;
+        edit::setInsertBypassed (f.project, insert, true);
+        CHECK (drawn > 0);
+        edit::removeInsert (f.project, insert);
+    }
+
+    // Those that move by themselves do; the filter only while it sweeps.
+    for (const auto* type : { "chorus", "filter", "eq", "reverb", "delay", "saturation" })
+    {
+        INFO (type);
+        const auto insert = edit::addInsert (f.project, f.track, type);
+        const auto sweeps = juce::String (type) == "filter";
+        ui::EffectView view (f.theme, f.project, insert);
+        int drawn = 0;
+
+        if (sweeps)
+            edit::setInsertParameter (f.project, insert, "lfoDepth", 0.0f);
+
+        DrawCounter::watch (view.getPicture(), drawn);
+        for (int i = 0; i < seconds; ++i)
+            view.getPicture().tick();
+        CHECK (drawn == (juce::String (type) == "chorus" ? seconds : 0));
+
+        if (sweeps)
+        {
+            edit::setInsertParameter (f.project, insert, "lfoDepth", 50.0f);
+            drawn = 0;
+            for (int i = 0; i < seconds; ++i)
+                view.getPicture().tick();
+            CHECK (drawn == seconds);
+        }
+
+        edit::removeInsert (f.project, insert);
+    }
 }
 
 TEST_CASE ("The engine tells an effect's window what the effect is doing", "[engine][effects]")
@@ -380,8 +460,12 @@ TEST_CASE ("The pitch correction's window draws what's sung, and stands still in
     const auto shown = w.picture.getNumMomentsShown();
     CHECK (shown < 400);
     CHECK (w.picture.getSungText().isEmpty());
+    int drawn = 0;
+    DrawCounter::watch (w.picture, drawn);
     w.sing (0.0f, 0.0f, 10.0);
     CHECK (w.picture.getNumMomentsShown() == shown);
+    CHECK (drawn == 0);     // (the effect goes on listening, but there's nothing new to draw)
+    w.picture.setCachedComponentImage (nullptr);
 
     // Singing on, it moves again, up to the last six seconds.
     w.sing (46.0f, 46.0f, 8.0);

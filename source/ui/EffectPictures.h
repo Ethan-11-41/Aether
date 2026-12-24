@@ -35,7 +35,8 @@ public:
     /** Finds the song's key (see KeySearch), and calls the function it's given with the result. */
     std::function<void (std::function<void (const KeySearch::Result&)>)> findKey;
 
-    /** Called about 30 times a second while the window is open: live pictures move. */
+    /** Called about 30 times a second while the window is open: live pictures move. One that hasn't
+        changed isn't drawn again, so an open window doesn't keep the computer busy. */
     virtual void tick();
 
     /** The latest meter reading (for the tests). */
@@ -54,6 +55,9 @@ protected:
     void beginGesture (const juce::String& what);
     void setValue (int parameterIndex, float newValue);
 
+    /** For pictures that move by themselves: a step on. */
+    void animate();
+
     /** The picture's dark rounded background; returns the area inside it. */
     juce::Rectangle<float> drawBackground (juce::Graphics&, juce::Rectangle<float> area) const;
 
@@ -71,6 +75,7 @@ protected:
     float meterValue = 0.0f;
     std::array<float, 150> history {};   // five seconds of meter readings
     size_t historyPosition = 0;
+    bool atRest = false;                 // the readings have all been the same
     double animationSeconds = 0.0;       // for pictures that move by themselves (the filter's sweep)
 };
 

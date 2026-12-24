@@ -16,9 +16,10 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
     held notes some of their natural movement, and **Amount** says how far it goes.
   - It follows the **song's key**, or a key of its own. Click the keys in its window to leave out a
     note, or to allow one.
-  - **Transpose** adds a harmony that stays in the key (a third above is 3 or 4 semitones, whichever
-    fits). **Character** makes a voice deeper or lighter without changing its notes. **Tuning** is
-    for songs that aren't tuned to A = 440 Hz.
+  - **Transpose** moves the voice to other notes of the key (a third above is 3 or 4 semitones,
+    whichever fits); mixed with the voice itself, that makes a harmony. **Character** makes a voice
+    deeper or lighter without changing its notes. **Tuning** is for songs that aren't tuned to
+    A = 440 Hz.
   - Its **window** draws what was sung and where it was moved to as the song plays, and says how far
     off each note is.
   - **13 presets**: from Natural and Light touch to Tight pop vocal and Robotic, harmonies (a third,
@@ -41,6 +42,8 @@ follow [Semantic Versioning](https://semver.org/) (0.x while Aether is in early 
 - **A damaged audio file could silence an effect for good**: one broken value in it was enough for
   the Filter, Delay or Reverb to go quiet until it was removed. Such values are now played as
   silence.
+- **An open effect window kept the computer busy when nothing was playing**: it drew the same picture
+  30 times a second. Now it's only drawn again when something in it has changed.
 
 ## [0.18.1] - 2026-12-24
 

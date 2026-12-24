@@ -146,13 +146,18 @@ void PitchPicture::tick()
     if (pitchMoments != nullptr)
         position = pitchMoments (position, fresh);
 
+    auto changed = false;
+
     for (const auto& moment : fresh)
     {
         quietMoments = moment.sung > 0.0f ? 0 : quietMoments + 1;
 
         // Nobody sings (or it isn't playing): what was sung last stays where it is.
         if (quietMoments <= quietBeforeStill && (moment.sung > 0.0f || ! shown.empty()))
+        {
             shown.push_back (moment);
+            changed = true;
+        }
     }
 
     constexpr size_t most = secondsShown * perSecond;
@@ -176,7 +181,7 @@ void PitchPicture::tick()
         follow (view.high, wanted.high);
     }
 
-    if (! fresh.empty() || ! juce::exactlyEqual (before.low, view.low) || ! juce::exactlyEqual (before.high, view.high))
+    if (changed || ! juce::exactlyEqual (before.low, view.low) || ! juce::exactlyEqual (before.high, view.high))
         repaint();
 }
 
