@@ -28,6 +28,8 @@ add_library(aether_core STATIC
     dsp/PitchCorrection.h
     dsp/PitchDetect.cpp
     dsp/PitchDetect.h
+    dsp/NotesHeard.cpp
+    dsp/NotesHeard.h
     dsp/PitchTracker.cpp
     dsp/PitchTracker.h
     dsp/Sampler.cpp
@@ -57,6 +59,8 @@ add_library(aether_core STATIC
     engine/AudioEngine.h
     engine/Exporter.cpp
     engine/Exporter.h
+    engine/KeySearch.cpp
+    engine/KeySearch.h
     engine/LatencyProbe.cpp
     engine/LatencyProbe.h
     engine/Metronome.cpp
@@ -133,6 +137,8 @@ add_library(aether_core STATIC
     model/NoteEdits.cpp
     model/NoteEdits.h
     model/Scales.h
+    model/SongKey.cpp
+    model/SongKey.h
     model/Mixer.cpp
     model/Mixer.h
     model/Project.cpp
@@ -173,6 +179,8 @@ set_source_files_properties(dsp/TimeStretch.cpp time/AudioOnsets.cpp PROPERTIES 
 # The pitch correction's listening is number-crunching of the same kind (Aether's own code).
 set_source_files_properties(dsp/PitchCorrection.cpp dsp/PitchTracker.cpp PROPERTIES COMPILE_OPTIONS
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-O2>")
+set_source_files_properties(dsp/NotesHeard.cpp PROPERTIES
+    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU,Clang>:-O2>;$<$<CXX_COMPILER_ID:MSVC>:/bigobj>")
 
 # The interface font, Inter (SIL Open Font Licence 1.1; see CREDITS.md), built into the program
 # so Aether looks the same on every PC.

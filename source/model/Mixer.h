@@ -93,7 +93,8 @@ bool removeSend (Project& project, const juce::String& sendId);
 bool setSendLevel (Project& project, const juce::String& sendId, double decibels, bool newUndoStep = true);
 bool setSendPreFader (Project& project, const juce::String& sendId, bool preFader);
 
-/** Adds an effect (e.g. "reverb") at the end of a channel's inserts. Returns the new insert's id,
+/** Adds an effect (e.g. "reverb") at the end of a channel's inserts (pitch correction: at the
+    start, see dsp::EffectType::goesFirst), with its first preset. Returns the new insert's id,
     or empty if the type is unknown or the channel already has maxInsertsPerChannel. */
 juce::String addInsert (Project& project, const juce::String& channelId, const juce::String& effectType);
 
@@ -112,11 +113,13 @@ bool removeEffectChain (Project& project, const juce::String& insertId);
 /** Removes every effect on these channels (one undo step). Returns how many were removed. */
 int removeAllInserts (Project& project, const juce::StringArray& channelIds);
 
-/** Sets all of an effect's settings to one of its presets (one undo step). */
+/** Sets an effect's settings to one of its presets (one undo step). Settings that belong to the
+    song rather than the sound, like pitch correction's key, stay as they are. */
 bool setInsertPreset (Project& project, const juce::String& insertId, const juce::String& presetName);
 
 /** Adds a ready-made chain of effects (see dsp::effectChains) to the end of each channel's
-    effects, in one undo step. Channels without room for the whole chain are skipped. Returns the
+    effects, in one undo step (its pitch correction goes at the start, or is left out on channels
+    that have one already). Channels without room for the whole chain are skipped. Returns the
     new effects' ids (channel by channel, in the chain's order). */
 juce::StringArray addEffectChain (Project& project, const juce::StringArray& channelIds, const juce::String& chainName);
 

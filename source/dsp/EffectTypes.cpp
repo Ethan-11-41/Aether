@@ -87,6 +87,7 @@ const std::vector<EffectType>& effectTypes()
         effect (pitchcorrection::typeId, "Pitch correction",
                 "Moves a voice to the notes of the song's key: a gentle touch-up, the robotic \"auto-tune\" sound, or a harmony. For one voice at a time.",
                 pitchcorrection::parameters(), pitchcorrection::presets());
+        list.back().goesFirst = true;     // it hears the voice best before anything has changed it
         effect (eq::typeId, "EQ", "Turns frequency ranges up or down: less mud, more clarity, more or less bass and treble.",
                 eq::parameters(), eq::presets());
         effect (compressor::typeId, "Compressor", "Turns the loud parts down so it sits evenly in the mix, then brings it all back up.",
@@ -202,6 +203,15 @@ const std::vector<EffectChain>& effectChains()
               "Cleaner low end, softer \"s\" sounds, even and present, with a short shiny reverb.",
               { S { eq::typeId, "Vocal: clarity" }, S { deesser::typeId, "Gentle" },
                 S { compressor::typeId, "Vocal: up front" }, S { reverb::typeId, "Vocal: plate" } } },
+            { "Vocal: in tune, clear and up front", "Vocals",
+              "The same, with gentle pitch correction to the song's key first. Set the key in the pitch correction's window.",
+              { S { pitchcorrection::typeId, "Natural (start here)" }, S { eq::typeId, "Vocal: clarity" },
+                S { deesser::typeId, "Gentle" }, S { compressor::typeId, "Vocal: up front" }, S { reverb::typeId, "Vocal: plate" } } },
+            { "Vocal: robotic (auto-tune)", "Vocals",
+              "The hard \"auto-tune\" sound, up front, with echoes in time. Set the song's key in the pitch correction's window.",
+              { S { pitchcorrection::typeId, "Robotic (the auto-tune sound)" }, S { eq::typeId, "Vocal: clarity" },
+                S { deesser::typeId, "Gentle" }, S { compressor::typeId, "Vocal: up front" },
+                S { echo::typeId, "Vocal: dotted eighth" } } },
             { "Vocal: warm and smooth", "Vocals",
               "A fuller, softer voice with a little tape warmth and a gentle hall.",
               { S { eq::typeId, "Vocal: warm" }, S { compressor::typeId, "Vocal: smooth (parallel)" },

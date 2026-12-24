@@ -48,11 +48,12 @@ struct EffectType
     juce::String description;
     std::vector<EffectParameter> parameters;
     bool isInstrument = false;    // plays notes (on a MIDI track) rather than changing sound
+    bool goesFirst = false;       // works best before the other effects: that's where a new one goes
     std::vector<EffectPreset> presets;
 };
 
-/** Every built-in effect and instrument: the effects in the order the mixer lists them (EQ,
-    Compressor, De-esser, Gate, Saturation, Filter, Chorus, Delay, Reverb, Limiter), then the
+/** Every built-in effect and instrument: the effects in the order the mixer lists them (Pitch
+    correction, EQ, Compressor, De-esser, Gate, Saturation, Filter, Chorus, Delay, Reverb, Limiter), then the
     instruments (the starter synth, the Synth, the Drum kit and the Sampler). */
 const std::vector<EffectType>& effectTypes();
 

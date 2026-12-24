@@ -213,7 +213,8 @@ int currentPresetIndex (const juce::ValueTree& insert)
     auto matches = [&] (const dsp::EffectPreset& preset)
     {
         for (size_t p = 0; p < type->parameters.size() && p < preset.values.size(); ++p)
-            if (std::abs (getInsertParameter (insert, type->parameters[p].id) - type->parameters[p].clamp (preset.values[p])) > 1.0e-3f)
+            if (! type->parameters[p].keptByPresets
+                && std::abs (getInsertParameter (insert, type->parameters[p].id) - type->parameters[p].clamp (preset.values[p])) > 1.0e-3f)
                 return false;
 
         return true;
@@ -499,7 +500,20 @@ bool setSendPreFader (Project& project, const juce::String& sendId, bool preFade
 
 namespace
 {
-    juce::String appendInsert (Project& project, const juce::String& channelId, const dsp::EffectType& type)
+    /** Gives an effect a preset's settings, except those that belong to the song (see
+        dsp::EffectParameter::keptByPresets). */
+    void applyPreset (juce::ValueTree insert, const dsp::EffectType& type, const dsp::EffectPreset& preset, juce::UndoManager* undo)
+    {
+        for (size_t i = 0; i < type.parameters.size() && i < preset.values.size(); ++i)
+            if (! type.parameters[i].keptByPresets)
+                insert.setProperty (type.parameters[i].id, type.parameters[i].clamp (preset.values[i]), undo);
+
+        insert.setProperty (ids::preset, preset.name, undo);
+    }
+
+    bool isOfType (const juce::ValueTree& insert, const dsp::EffectType& type)   { return insert[ids::type].toString() == type.id; }
+
+    juce::String addNewInsert (Project& project, const juce::String& channelId, const dsp::EffectType& type)
     {
         auto channel = mixer::findChannel (project, channelId);
 
@@ -518,15 +532,18 @@ namespace
 
         // A new effect starts on its first preset ("... (start here)").
         if (! type.presets.empty())
-        {
-            const auto& preset = type.presets.front();
-            for (size_t i = 0; i < type.parameters.size() && i < preset.values.size(); ++i)
-                insert.setProperty (type.parameters[i].id, type.parameters[i].clamp (preset.values[i]), nullptr);
+            applyPreset (insert, type, type.presets.front(), nullptr);
 
-            insert.setProperty (ids::preset, preset.name, nullptr);
-        }
+        auto list = getOrCreateList (channel, ids::Inserts, undo);
+        auto index = -1;     // last
 
-        getOrCreateList (channel, ids::Inserts, undo).appendChild (insert, &undo);
+        // First, or after others that go first.
+        if (type.goesFirst)
+            for (index = 0; index < list.getNumChildren(); ++index)
+                if (const auto* other = dsp::findEffectType (list.getChild (index)[ids::type].toString()); other == nullptr || ! other->goesFirst)
+                    break;
+
+        list.addChild (insert, index, &undo);
         return id;
     }
 }
@@ -540,7 +557,7 @@ juce::String addInsert (Project& project, const juce::String& channelId, const j
         return {};
 
     project.getUndoManager().beginNewTransaction ("Add " + type->name);
-    return appendInsert (project, channelId, *type);
+    return addNewInsert (project, channelId, *type);
 }
 
 juce::StringArray addInsertToChannels (Project& project, const juce::StringArray& channelIds, const juce::String& effectType)
@@ -555,7 +572,7 @@ juce::StringArray addInsertToChannels (Project& project, const juce::StringArray
                                                                          : "Add " + type->name + " to " + juce::String (channelIds.size()) + " tracks");
 
     for (const auto& channelId : channelIds)
-        if (const auto id = appendInsert (project, channelId, *type); id.isNotEmpty())
+        if (const auto id = addNewInsert (project, channelId, *type); id.isNotEmpty())
             added.add (id);
 
     // Named after what actually happened (full channels are skipped).
@@ -577,11 +594,7 @@ bool setInsertPreset (Project& project, const juce::String& insertId, const juce
     auto& undo = project.getUndoManager();
     undo.beginNewTransaction ("Choose \"" + presetName + "\" (" + type->name + ")");
 
-    const auto& preset = type->presets[(size_t) index];
-    for (size_t i = 0; i < type->parameters.size() && i < preset.values.size(); ++i)
-        insert.setProperty (type->parameters[i].id, type->parameters[i].clamp (preset.values[i]), &undo);
-
-    insert.setProperty (ids::preset, presetName, &undo);
+    applyPreset (insert, *type, type->presets[(size_t) index], &undo);
     return true;
 }
 
@@ -619,14 +632,14 @@ juce::StringArray addEffectChain (Project& project, const juce::StringArray& cha
             if (index < 0)
                 continue;   // (the tests check every chain's effects and presets exist)
 
-            const auto id = appendInsert (project, channelId, *type);
+            // A voice is tuned once: pitch correction that's there already stays as it is.
+            const auto inserts = mixer::insertsOf (project, channelId);
+            if (type->goesFirst && std::any_of (inserts.begin(), inserts.end(), [type] (const auto& other) { return isOfType (other, *type); }))
+                continue;
+
+            const auto id = addNewInsert (project, channelId, *type);
             auto insert = mixer::findInsert (project, id);
-            const auto& preset = type->presets[(size_t) index];
-
-            for (size_t i = 0; i < type->parameters.size() && i < preset.values.size(); ++i)
-                insert.setProperty (type->parameters[i].id, type->parameters[i].clamp (preset.values[i]), &undo);
-
-            insert.setProperty (ids::preset, step.presetName, &undo);
+            applyPreset (insert, *type, type->presets[(size_t) index], &undo);
             insert.setProperty (ids::chain, chain->name, &undo);
             insert.setProperty (ids::chainGroup, group, &undo);
             added.add (id);

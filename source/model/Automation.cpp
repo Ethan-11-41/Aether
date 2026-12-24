@@ -129,11 +129,12 @@ float bendPosition (float from, float to, float along, float bend) noexcept
 //==============================================================================
 namespace
 {
+    /** A setting that can be automated (hidden ones can't be). */
     const dsp::EffectParameter* findParameter (const dsp::EffectType* type, const juce::String& parameterId)
     {
         if (type != nullptr)
             for (const auto& p : type->parameters)
-                if (p.id.toString() == parameterId)
+                if (! p.hidden && p.id.toString() == parameterId)
                     return &p;
 
         return nullptr;
@@ -469,7 +470,8 @@ std::vector<Choice> choicesFor (const Project& project, const juce::String& trac
     const auto instrument = midi::instrumentOf (project, trackId);
     if (const auto* type = instrument.isValid() ? dsp::findEffectType (instrument[ids::type].toString()) : nullptr)
         for (const auto& p : type->parameters)
-            choices.push_back ({ Target::instrument (p.id.toString()), p.name, type->name });
+            if (! p.hidden)
+                choices.push_back ({ Target::instrument (p.id.toString()), p.name, type->name });
 
     for (const auto& insert : mixer::insertsOf (project, trackId))
     {
@@ -482,7 +484,8 @@ std::vector<Choice> choicesFor (const Project& project, const juce::String& trac
         choices.push_back ({ Target::effectOn (id), "On/off", group });
 
         for (const auto& p : type->parameters)
-            choices.push_back ({ Target::effect (id, p.id.toString()), p.name, group });
+            if (! p.hidden)
+                choices.push_back ({ Target::effect (id, p.id.toString()), p.name, group });
     }
 
     return choices;
